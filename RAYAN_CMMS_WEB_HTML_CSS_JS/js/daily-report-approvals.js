@@ -38,10 +38,39 @@ async function loadInbox() {
   const body = document.getElementById('approval-rows');
   try {
     const items = await apiRequest('/daily-reports?status=Submitted');
-    reports = await Promise.all(items.map(item => apiRequest(`/daily-reports/${encodeURIComponent(item.report_id)}`)));
-    body.innerHTML = reports.length ? reports.map((data, index) => `<tr><td class="code">${data.report.report_id}</td><td>${data.report.report_date}</td><td>${data.report.technician_id}</td><td>${data.report.shift || '—'}</td><td>${data.items[0]?.equipment_name || data.items[0]?.equipment_code || '—'}</td><td><button class="button" data-report-index="${index}">Review</button></td></tr>`).join('') : '<tr><td colspan="6">No submitted reports are awaiting approval.</td></tr>';
-    body.querySelectorAll('[data-report-index]').forEach(button => button.addEventListener('click', () => showDetail(reports[Number(button.dataset.reportIndex)])));
-  } catch (error) { body.innerHTML = `<tr><td colspan="6" class="error">${error.message}</td></tr>`; }
+    reports = await Promise.all(
+      items.map(item =>
+        apiRequest(`/daily-reports/${encodeURIComponent(item.report_id)}`),
+      ),
+    );
+
+    body.innerHTML = reports.length
+      ? reports
+          .map((data, index) =>
+            [
+              '<tr>',
+              `<td class="code">${data.report.report_id}</td>`,
+              `<td>${data.report.report_date}</td>`,
+              `<td>${data.report.technician_id}</td>`,
+              `<td>${data.report.shift || '—'}</td>`,
+              `<td>${data.items[0]?.equipment_name || data.items[0]?.equipment_code || '—'}</td>`,
+              `<td><button class="button" data-report-index="${index}">Review</button></td>`,
+              '</tr>',
+            ].join(''),
+          )
+          .join('')
+      : '<tr><td colspan="6">No submitted reports are awaiting approval.</td></tr>';
+
+    body
+      .querySelectorAll('[data-report-index]')
+      .forEach(button =>
+        button.addEventListener('click', () =>
+          showDetail(reports[Number(button.dataset.reportIndex)]),
+        ),
+      );
+  } catch (error) {
+    body.innerHTML = `<tr><td colspan="6" class="error">${error.message}</td></tr>`;
+  }
 }
 
 document.addEventListener('DOMContentLoaded', async () => {
@@ -51,5 +80,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     if (!['SYSTEM_DEVELOPER', 'MAINTENANCE_ENGINEER'].includes(user.role)) throw new Error('Only a maintenance engineer can approve daily reports.');
     document.getElementById('account-name').textContent = `${user.full_name} · ${user.role.replaceAll('_', ' ')}`;
     loadInbox();
-  } catch (error) { document.getElementById('approval-rows').innerHTML = `<tr><td colspan="6" class="error">${error.message}</td></tr>`; }
+  } catch (error) {
+    document.getElementById('approval-rows').innerHTML = `<tr><td colspan="6" class="error">${error.message}</td></tr>`;
+  }
 });

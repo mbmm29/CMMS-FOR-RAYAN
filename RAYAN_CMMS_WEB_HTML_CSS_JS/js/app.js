@@ -11,31 +11,31 @@ const API_BASE_URL = "http://localhost:8000";
 ========================================================= */
 
 const loginPage =
-    document.getElementById("loginPage");
+  document.getElementById("loginPage");
 
 const appPage =
-    document.getElementById("appPage");
+  document.getElementById("appPage");
 
 const loginForm =
-    document.getElementById("loginForm");
+  document.getElementById("loginForm");
 
 const usernameInput =
-    document.getElementById("username");
+  document.getElementById("username");
 
 const passwordInput =
-    document.getElementById("password");
+  document.getElementById("password");
 
 const loginButton =
-    document.getElementById("loginButton");
+  document.getElementById("loginButton");
 
 const loginError =
-    document.getElementById("loginError");
+  document.getElementById("loginError");
 
 const togglePassword =
-    document.getElementById("togglePassword");
+  document.getElementById("togglePassword");
 
 const logoutButton =
-    document.getElementById("logoutButton");
+  document.getElementById("logoutButton");
 
 
 /* =========================================================
@@ -43,26 +43,26 @@ const logoutButton =
 ========================================================= */
 
 togglePassword.addEventListener(
-    "click",
-    function () {
+  "click",
+  function () {
 
-        if (
-            passwordInput.type === "password"
-        ) {
+    if (
+      passwordInput.type === "password"
+    ) {
 
-            passwordInput.type = "text";
+      passwordInput.type = "text";
 
-            togglePassword.textContent = "🙈";
+      togglePassword.textContent = "🙈";
 
-        } else {
+    } else {
 
-            passwordInput.type = "password";
+      passwordInput.type = "password";
 
-            togglePassword.textContent = "👁";
-
-        }
+      togglePassword.textContent = "👁";
 
     }
+
+  }
 );
 
 
@@ -71,133 +71,133 @@ togglePassword.addEventListener(
 ========================================================= */
 
 loginForm.addEventListener(
-    "submit",
-    async function (event) {
+  "submit",
+  async function (event) {
 
-        event.preventDefault();
+    event.preventDefault();
 
-        loginError.textContent = "";
+    loginError.textContent = "";
 
-        const username =
-            usernameInput.value.trim();
+    const username =
+      usernameInput.value.trim();
 
-        const password =
-            passwordInput.value;
-
-
-        if (!username || !password) {
-
-            loginError.textContent =
-                "Please enter username and password.";
-
-            return;
-        }
+    const password =
+      passwordInput.value;
 
 
-        loginButton.disabled = true;
+    if (!username || !password) {
 
-        loginButton.textContent =
-            "SIGNING IN...";
+      loginError.textContent =
+        "Please enter username and password.";
 
-
-        try {
-
-            const response =
-                await fetch(
-                    `${API_BASE_URL}/login`,
-                    {
-                        method: "POST",
-
-                        headers: {
-                            "Content-Type":
-                                "application/json",
-
-                            "Accept":
-                                "application/json"
-                        },
-
-                        body: JSON.stringify({
-                            username: username,
-                            password: password
-                        })
-                    }
-                );
+      return;
+    }
 
 
-            let data = {};
+    loginButton.disabled = true;
 
-            try {
-
-                data =
-                    await response.json();
-
-            } catch (_) {
-
-                data = {};
-
-            }
+    loginButton.textContent =
+      "SIGNING IN...";
 
 
-            if (!response.ok) {
+    try {
 
-                throw new Error(
-                    data.detail ||
-                    "Invalid username or password."
-                );
+      const response =
+        await fetch(
+          `${API_BASE_URL}/login`,
+          {
+            method: "POST",
 
-            }
+            headers: {
+              "Content-Type":
+                "application/json",
 
+              "Accept":
+                "application/json"
+            },
 
-            /*
-             * Save authentication information
-             */
-
-            const token =
-                data.access_token ||
-                data.token;
-
-            if (token) {
-
-                localStorage.setItem(
-                    "rayan_token",
-                    token
-                );
-
-            }
+            body: JSON.stringify({
+              username: username,
+              password: password
+            })
+          }
+        );
 
 
-            localStorage.setItem(
-                "rayan_user",
-                JSON.stringify(data)
-            );
+      let data = {};
+
+      try {
+
+        data =
+          await response.json();
+
+      } catch (_) {
+
+        data = {};
+
+      }
 
 
-            showDashboard(data);
+      if (!response.ok) {
+
+        throw new Error(
+          data.detail ||
+          "Invalid username or password."
+        );
+
+      }
 
 
-        } catch (error) {
+      /*
+       * Save authentication information
+       */
 
-            console.error(
-                "Login error:",
-                error
-            );
+      const token =
+        data.access_token ||
+        data.token;
+
+      if (token) {
+
+        localStorage.setItem(
+          "rayan_token",
+          token
+        );
+
+      }
 
 
-            loginError.textContent =
-                error.message ||
-                "Unable to connect to the server.";
+      localStorage.setItem(
+        "rayan_user",
+        JSON.stringify(data)
+      );
 
 
-        } finally {
+      showDashboard(data);
 
-            loginButton.disabled = false;
 
-            loginButton.textContent =
-                "SIGN IN";
+    } catch (error) {
 
-        }
+      console.error(
+        "Login error:",
+        error
+      );
+
+
+      loginError.textContent =
+        error.message ||
+        "Unable to connect to the server.";
+
+
+    } finally {
+
+      loginButton.disabled = false;
+
+      loginButton.textContent =
+        "SIGN IN";
 
     }
+
+  }
 );
 
 
@@ -207,58 +207,58 @@ loginForm.addEventListener(
 
 function showDashboard(userData = {}) {
 
-    loginPage.classList.add("hidden");
+  loginPage.classList.add("hidden");
 
-    appPage.classList.remove("hidden");
-
-
-    const username =
-        userData.username ||
-        userData.user?.username ||
-        usernameInput.value.trim() ||
-        "User";
+  appPage.classList.remove("hidden");
 
 
-    const role =
-        userData.role ||
-        userData.user?.role ||
-        "User";
+  const username =
+    userData.username ||
+    userData.user?.username ||
+    usernameInput.value.trim() ||
+    "User";
 
 
-    const initials =
-        username
-            .substring(0, 2)
-            .toUpperCase();
+  const role =
+    userData.role ||
+    userData.user?.role ||
+    "User";
 
 
-    document.getElementById(
-        "sidebarUsername"
-    ).textContent = username;
+  const initials =
+    username
+      .substring(0, 2)
+      .toUpperCase();
 
 
-    document.getElementById(
-        "sidebarRole"
-    ).textContent = role;
+  document.getElementById(
+    "sidebarUsername"
+  ).textContent = username;
 
 
-    document.getElementById(
-        "profileUsername"
-    ).textContent = username;
+  document.getElementById(
+    "sidebarRole"
+  ).textContent = role;
 
 
-    document.getElementById(
-        "profileRole"
-    ).textContent = role;
+  document.getElementById(
+    "profileUsername"
+  ).textContent = username;
 
 
-    document.getElementById(
-        "userAvatar"
-    ).textContent = initials;
+  document.getElementById(
+    "profileRole"
+  ).textContent = role;
 
 
-    document.getElementById(
-        "profileAvatar"
-    ).textContent = initials;
+  document.getElementById(
+    "userAvatar"
+  ).textContent = initials;
+
+
+  document.getElementById(
+    "profileAvatar"
+  ).textContent = initials;
 
 }
 
@@ -268,38 +268,38 @@ function showDashboard(userData = {}) {
 ========================================================= */
 
 logoutButton.addEventListener(
-    "click",
-    function () {
+  "click",
+  function () {
 
-        localStorage.removeItem(
-            "rayan_token"
-        );
+    localStorage.removeItem(
+      "rayan_token"
+    );
 
-        localStorage.removeItem(
-            "rayan_user"
-        );
-
-
-        appPage.classList.add(
-            "hidden"
-        );
-
-        loginPage.classList.remove(
-            "hidden"
-        );
+    localStorage.removeItem(
+      "rayan_user"
+    );
 
 
-        loginForm.reset();
+    appPage.classList.add(
+      "hidden"
+    );
 
-        loginError.textContent = "";
+    loginPage.classList.remove(
+      "hidden"
+    );
 
-        passwordInput.type =
-            "password";
 
-        togglePassword.textContent =
-            "👁";
+    loginForm.reset();
 
-    }
+    loginError.textContent = "";
+
+    passwordInput.type =
+      "password";
+
+    togglePassword.textContent =
+      "👁";
+
+  }
 );
 
 
@@ -308,48 +308,48 @@ logoutButton.addEventListener(
 ========================================================= */
 
 const navItems =
-    document.querySelectorAll(
-        ".nav-item"
-    );
+  document.querySelectorAll(
+    ".nav-item"
+  );
 
 
 navItems.forEach(
-    function (item) {
+  function (item) {
 
-        item.addEventListener(
-            "click",
-            function () {
+    item.addEventListener(
+      "click",
+      function () {
 
-                navItems.forEach(
-                    function (nav) {
-                        nav.classList.remove(
-                            "active"
-                        );
-                    }
-                );
-
-
-                this.classList.add(
-                    "active"
-                );
-
-
-                const page =
-                    this.dataset.page;
-
-
-                if (page !== "dashboard") {
-
-                    showPlaceholderPage(
-                        page
-                    );
-
-                }
-
-            }
+        navItems.forEach(
+          function (nav) {
+            nav.classList.remove(
+              "active"
+            );
+          }
         );
 
-    }
+
+        this.classList.add(
+          "active"
+        );
+
+
+        const page =
+          this.dataset.page;
+
+
+        if (page !== "dashboard") {
+
+          showPlaceholderPage(
+            page
+          );
+
+        }
+
+      }
+    );
+
+  }
 );
 
 
@@ -359,63 +359,63 @@ navItems.forEach(
 
 function showPlaceholderPage(page) {
 
-    const titles = {
+  const titles = {
 
-        "work-orders":
-            "Work Orders",
+    "work-orders":
+      "Work Orders",
 
-        "daily-reports":
-            "Daily Reports",
+    "daily-reports":
+      "Daily Reports",
 
-        "pm":
-            "PM Schedule",
+    "pm":
+      "PM Schedule",
 
-        "equipment":
-            "Equipment",
+    "equipment":
+      "Equipment",
 
-        "components":
-            "Components",
+    "components":
+      "Components",
 
-        "technicians":
-            "Technicians",
+    "technicians":
+      "Technicians",
 
-        "kpi":
-            "KPI",
+    "kpi":
+      "KPI",
 
-        "reports":
-            "Reports",
+    "reports":
+      "Reports",
 
-        "sop":
-            "SOP",
+    "sop":
+      "SOP",
 
-        "machine-records":
-            "Machine Records",
+    "machine-records":
+      "Machine Records",
 
-        "settings":
-            "Settings"
+    "settings":
+      "Settings"
 
-    };
-
-
-    const title =
-        titles[page] ||
-        "Page";
+  };
 
 
-    document.getElementById(
-        "pageTitle"
-    ).textContent = title;
+  const title =
+    titles[page] ||
+    "Page";
 
 
-    document.getElementById(
-        "pageSubtitle"
-    ).textContent =
-        "This module will be designed next.";
+  document.getElementById(
+    "pageTitle"
+  ).textContent = title;
 
 
-    document.getElementById(
-        "pageContent"
-    ).innerHTML = `
+  document.getElementById(
+    "pageSubtitle"
+  ).textContent =
+    "This module will be designed next.";
+
+
+  document.getElementById(
+    "pageContent"
+  ).innerHTML = `
 
         <section class="panel placeholder-panel">
 
@@ -448,7 +448,7 @@ function showPlaceholderPage(page) {
 
 function showDashboardPage() {
 
-    window.location.reload();
+  window.location.reload();
 
 }
 
@@ -458,48 +458,48 @@ function showDashboardPage() {
 ========================================================= */
 
 window.addEventListener(
-    "DOMContentLoaded",
-    function () {
+  "DOMContentLoaded",
+  function () {
 
-        const token =
-            localStorage.getItem(
-                "rayan_token"
-            );
-
-
-        const savedUser =
-            localStorage.getItem(
-                "rayan_user"
-            );
+    const token =
+      localStorage.getItem(
+        "rayan_token"
+      );
 
 
-        if (
-            token &&
+    const savedUser =
+      localStorage.getItem(
+        "rayan_user"
+      );
+
+
+    if (
+      token &&
+      savedUser
+    ) {
+
+      try {
+
+        const user =
+          JSON.parse(
             savedUser
-        ) {
+          );
 
-            try {
+        showDashboard(user);
 
-                const user =
-                    JSON.parse(
-                        savedUser
-                    );
+      } catch (_) {
 
-                showDashboard(user);
+        localStorage.removeItem(
+          "rayan_token"
+        );
 
-            } catch (_) {
+        localStorage.removeItem(
+          "rayan_user"
+        );
 
-                localStorage.removeItem(
-                    "rayan_token"
-                );
-
-                localStorage.removeItem(
-                    "rayan_user"
-                );
-
-            }
-
-        }
+      }
 
     }
+
+  }
 );

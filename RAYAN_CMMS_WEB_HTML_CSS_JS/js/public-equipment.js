@@ -5,20 +5,20 @@
   const tabs = document.getElementById('equipment-tabs');
   const content = document.getElementById('equipment-content');
   let payload = null;
-  const esc = value => String(value ?? '').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;').replaceAll("'",'&#39;');
+  const esc = value => String(value ?? '').replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;').replaceAll("'", '&#39;');
   const empty = message => `<p class="public-empty">${esc(message)}</p>`;
   const fileUrl = file => `/public/equipment/${encodeURIComponent(token)}/manual${file.file_id ? `?file_id=${encodeURIComponent(file.file_id)}` : '?legacy=true'}`;
 
   function renderHeader(equipment) {
     summary.innerHTML = `<h1>${esc(equipment.equipment_id)} — ${esc(equipment.name)}</h1><p>${esc(equipment.category || '')}</p><div class="equipment-facts">${[
-      ['Plant',equipment.plant],['Line',equipment.line_number ? `${equipment.line_number} — ${equipment.line || ''}` : equipment.line],['Section',equipment.section],['Manufacturer',equipment.manufacturer],['Model',equipment.model],['Serial number',equipment.serial_number],['Status',equipment.status],
-    ].filter(([,value]) => value).map(([label,value]) => `<span><b>${esc(tr(label))}:</b> ${esc(value)}</span>`).join('')}</div>`;
+      ['Plant', equipment.plant], ['Line', equipment.line_number ? `${equipment.line_number} — ${equipment.line || ''}` : equipment.line], ['Section', equipment.section], ['Manufacturer', equipment.manufacturer], ['Model', equipment.model], ['Serial number', equipment.serial_number], ['Status', equipment.status],
+    ].filter(([, value]) => value).map(([label, value]) => `<span><b>${esc(tr(label))}:</b> ${esc(value)}</span>`).join('')}</div>`;
   }
 
   function renderManual() {
     const files = payload.manual_files || [];
     if (!files.length) { content.innerHTML = empty(tr('No manual has been published for this equipment category.')); return; }
-    content.innerHTML = `<div class="public-files">${files.map((file,index) => {
+    content.innerHTML = `<div class="public-files">${files.map((file, index) => {
       const url = fileUrl(file);
       const isPdf = /pdf/i.test(file.content_type || '') || /\.pdf$/i.test(file.filename || '');
       return `<a class="public-file" href="${esc(url)}" ${isPdf ? 'data-manual-preview' : 'target="_blank" rel="noopener"'} data-index="${index}"><span>${esc(file.filename || tr('Manual'))}</span><b>${esc(tr(isPdf ? 'Preview' : 'Open'))}</b></a>`;
@@ -38,7 +38,7 @@
     let doc = {};
     try { doc = JSON.parse(payload.sop.document || '{}'); } catch (_) { doc = {}; }
     const paragraphs = (doc.paragraphs || []).map(item => `<li>${esc(item)}</li>`).join('');
-    const steps = (doc.steps || []).map((item,index) => `<article class="public-record"><h3>${esc(item.phase || item.action || `Step ${index+1}`)}</h3>${item.action ? `<p>${esc(item.action)}</p>` : ''}${item.standard ? `<p><b>Standard:</b> ${esc(item.standard)}</p>` : ''}${item.notes ? `<p><b>Notes:</b> ${esc(item.notes)}</p>` : ''}</article>`).join('');
+    const steps = (doc.steps || []).map((item, index) => `<article class="public-record"><h3>${esc(item.phase || item.action || `Step ${index + 1}`)}</h3>${item.action ? `<p>${esc(item.action)}</p>` : ''}${item.standard ? `<p><b>Standard:</b> ${esc(item.standard)}</p>` : ''}${item.notes ? `<p><b>Notes:</b> ${esc(item.notes)}</p>` : ''}</article>`).join('');
     const safety = (doc.safety || []).map(item => `<article class="public-record"><h3>${esc(item.detail || item.category || 'Safety')}</h3><p>${esc(item.description || '')}</p></article>`).join('');
     content.innerHTML = `<article class="public-sop"><h2>${esc(payload.sop.title || doc.title || tr('Standard operating procedure'))}</h2>${payload.sop.revision ? `<p>${esc(tr('Revision'))}: ${esc(payload.sop.revision)}</p>` : ''}${doc.subtitle ? `<p>${esc(doc.subtitle)}</p>` : ''}${paragraphs ? `<h3>${esc(tr('SOP instructions'))}</h3><ol>${paragraphs}</ol>` : ''}${steps ? `<h3>${esc(tr('Procedure and steps'))}</h3>${steps}` : ''}${safety ? `<h3>${esc(tr('Safety and tools'))}</h3>${safety}` : ''}${!paragraphs && !steps && !safety ? empty('No SOP details are available.') : ''}</article>`;
   }

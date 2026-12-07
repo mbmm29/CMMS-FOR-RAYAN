@@ -103,8 +103,8 @@
         osc.start(now + offset);
         osc.stop(now + offset + 0.16);
       });
-      setTimeout(() => { try { ctx.close(); } catch (_) {} }, 800);
-    } catch (_) {}
+      setTimeout(() => { try { ctx.close(); } catch (_) { } }, 800);
+    } catch (_) { }
   }
 
   function noticeDisplayOptions(body, tag) {
@@ -170,7 +170,7 @@
     const applicationServerKey = urlBase64ToUint8Array(key.public_key);
     let subscription = await registration.pushManager.getSubscription();
     if (force && subscription) {
-      try { await subscription.unsubscribe(); } catch (_) {}
+      try { await subscription.unsubscribe(); } catch (_) { }
       subscription = null;
     }
     if (!subscription) {
@@ -214,7 +214,7 @@
       throw new Error(label('The phone could not be registered for notices.'));
     }
     if (typeof apiRequest === 'function') {
-      try { await apiRequest('/push/test', { method: 'POST', body: '{}' }); } catch (_) {}
+      try { await apiRequest('/push/test', { method: 'POST', body: '{}' }); } catch (_) { }
     }
     scheduleBackgroundTestNotice(
       label('Phone notices are on.'),

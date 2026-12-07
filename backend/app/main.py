@@ -1463,7 +1463,7 @@ def lookup_equipment(code: str, plant_id: str | None = None, line_id: str | None
         raise HTTPException(400, 'Equipment code is required')
     matches = db.query(Equipment).filter(
         func.lower(Equipment.equipment_id) == clean_code.lower()
-    ).all()
+    ).order_by(Equipment.plant_id, Equipment.line_id).all()
     if plant_id:
         in_plant = [row for row in matches if row.plant_id == plant_id]
         if in_plant:
@@ -5493,10 +5493,19 @@ def validate_report_item(db: Session, item: ReportItemCreate, technician_id: str
     equipment_code = (item.equipment_id or item.equipment_code or '').strip()
     if not equipment_code:
         raise HTTPException(400, 'Equipment code is required')
-    eq = db.query(Equipment).filter(
+    registered = db.query(Equipment).filter(
         func.lower(Equipment.equipment_id) == equipment_code.lower()
-    ).first()
-    if eq:
+    ).all()
+    eq = None
+    if registered:
+        # Equipment codes may repeat across plants or lines. Resolve against
+        # the instance selected in the report instead of taking an arbitrary row.
+        eq = find_equipment(db, equipment_code, item.plant_id, item.line_id)
+        if not eq:
+            raise HTTPException(
+                409,
+                f'Equipment code {equipment_code} exists in more than one plant/line or not in the selected plant; select the correct plant and line'
+            )
         # Canonical data wins whenever the equipment is registered.
         item.equipment_id = eq.equipment_id
         item.equipment_code = eq.equipment_id

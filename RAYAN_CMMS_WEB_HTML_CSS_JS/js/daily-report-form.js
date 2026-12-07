@@ -6,7 +6,7 @@ let serializedActivityRows = [];
 let catalog = { plants: [], lines: [] };
 
 function activityRow(number) {
-  return `<tr data-row="${number}"><td class="row-number">${number}</td><td class="line-cell"><input class="line-input" data-field="line" inputmode="numeric" aria-label="Line number ${number}" data-i18n-placeholder="No." placeholder="No."><span class="line-name" data-line-name></span></td><td><input class="equipment-code" data-field="code" aria-label="Equipment code ${number}" data-i18n-placeholder="Code" placeholder="Code" required></td><td><input class="equipment-name" data-field="name" aria-label="Equipment name ${number}" data-i18n-placeholder="Name" placeholder="Name"></td><td><select data-field="type" aria-label="Maintenance type ${number}"><option value="" data-i18n-option="Select">Select</option><option value="Preventive" data-i18n-option="Preventive">Preventive</option><option value="Corrective" data-i18n-option="Corrective">Corrective</option><option value="Emergency" data-i18n-option="Emergency">Emergency</option><option value="Routine" data-i18n-option="Routine">Routine</option><option value="Inspection" data-i18n-option="Inspection">Inspection</option></select></td><td><input class="work-order" data-field="wo" aria-label="Work order ${number}" readonly></td><td><input data-field="failure" aria-label="Failure reason ${number}"></td><td><input data-field="action" aria-label="Repair actions ${number}"></td><td><input class="time" data-field="start" type="time" step="60" aria-label="Start time (hours and minutes) ${number}"></td><td><input class="time" data-field="end" type="time" step="60" aria-label="End time (hours and minutes) ${number}"></td><td><input class="downtime" data-field="downtime" aria-label="Downtime (hours) ${number}" type="number" min="0" step="0.01" inputmode="decimal" placeholder="0.00" readonly title="Calculated from start and end time"></td></tr>`;
+  return `<tr data-row="${number}"><td class="row-number">${number}</td><td class="line-cell"><input class="line-input" data-field="line" inputmode="numeric" aria-label="Line number ${number}" data-i18n-placeholder="No." placeholder="No."><span class="line-name" data-line-name></span></td><td><input class="equipment-code" data-field="code" aria-label="Equipment code ${number}" data-i18n-placeholder="Code" placeholder="Code" required><select class="equipment-plant-choice" data-field="plant-choice" aria-label="Select plant for this equipment" hidden></select></td><td><input class="equipment-name" data-field="name" aria-label="Equipment name ${number}" data-i18n-placeholder="Name" placeholder="Name"></td><td><select data-field="type" aria-label="Maintenance type ${number}"><option value="" data-i18n-option="Select">Select</option><option value="Preventive" data-i18n-option="Preventive">Preventive</option><option value="Corrective" data-i18n-option="Corrective">Corrective</option><option value="Emergency" data-i18n-option="Emergency">Emergency</option><option value="Routine" data-i18n-option="Routine">Routine</option><option value="Inspection" data-i18n-option="Inspection">Inspection</option></select></td><td><input class="work-order" data-field="wo" aria-label="Work order ${number}" readonly></td><td><input data-field="failure" aria-label="Failure reason ${number}"></td><td><input data-field="action" aria-label="Repair actions ${number}"></td><td><input class="time" data-field="start" type="time" step="60" aria-label="Start time (hours and minutes) ${number}"></td><td><input class="time" data-field="end" type="time" step="60" aria-label="End time (hours and minutes) ${number}"></td><td><input class="downtime" data-field="downtime" aria-label="Downtime (hours) ${number}" type="number" min="0" step="0.01" inputmode="decimal" placeholder="0.00" readonly title="Calculated from start and end time"></td></tr>`;
 }
 
 function activityHeader() {
@@ -124,13 +124,19 @@ function setRegisteredEquipment(row, equipment) {
   row.dataset.equipmentId = equipment.equipment_id;
   row.dataset.plantId = equipment.plant_id || '';
   if (equipment.line_id) row.dataset.lineId = equipment.line_id;
+  row.dataset.equipmentMatches = '';
+  const plantChoice = row.querySelector('[data-field="plant-choice"]');
+  if (plantChoice) {
+    plantChoice.hidden = true;
+    plantChoice.replaceChildren();
+  }
   const name = row.querySelector('[data-field="name"]');
   name.value = equipment.equipment_name;
   name.readOnly = true;
   name.classList.add('found');
   name.classList.remove('manual');
   const line = row.querySelector('[data-field="line"]');
-  if (!line.value && equipment.line_number != null) {
+  if (equipment.line_number != null) {
     line.value = equipment.line_number;
     resolveLine(row, false);
   }
@@ -139,6 +145,14 @@ function setRegisteredEquipment(row, equipment) {
 function setManualEquipment(row) {
   row.dataset.registered = 'false';
   row.dataset.equipmentId = '';
+  row.dataset.plantId = '';
+  row.dataset.lineId = '';
+  row.dataset.equipmentMatches = '';
+  const plantChoice = row.querySelector('[data-field="plant-choice"]');
+  if (plantChoice) {
+    plantChoice.hidden = true;
+    plantChoice.replaceChildren();
+  }
   const name = row.querySelector('[data-field="name"]');
   if (row.dataset.assigned !== 'true') name.readOnly = false;
   name.classList.remove('found');
@@ -148,15 +162,16 @@ function setManualEquipment(row) {
 function resolveLine(row, lookup = true) {
   const number = row.querySelector('[data-field="line"]').value.trim();
   const name = row.querySelector('[data-line-name]');
-  const line = catalog.lines.find((item) => item.plant_id === selectedPlantId() && String(item.line_number) === number);
+  const linePlantId = row.dataset.registered === 'true' ? row.dataset.plantId : selectedPlantId();
+  const line = catalog.lines.find((item) => item.plant_id === linePlantId && String(item.line_number) === number);
   if (line) {
     row.dataset.lineId = line.line_id;
     name.textContent = line.name;
   } else {
-    if (row.dataset.assigned !== 'true') row.dataset.lineId = '';
+    if (row.dataset.assigned !== 'true' && row.dataset.registered !== 'true') row.dataset.lineId = '';
     name.textContent = number ? 'Not found' : '';
   }
-  if (lookup && row.dataset.assigned !== 'true') lookupEquipment(row);
+  if (lookup && row.dataset.assigned !== 'true' && row.dataset.registered !== 'true') lookupEquipment(row);
 }
 
 async function lookupEquipment(row) {
@@ -166,14 +181,22 @@ async function lookupEquipment(row) {
     setManualEquipment(row);
     return;
   }
-  const params = new URLSearchParams({ code });
-  if (selectedPlantId()) params.set('plant_id', selectedPlantId());
-  if (row.dataset.lineId) params.set('line_id', row.dataset.lineId);
   try {
-    const result = await apiRequest(`/equipment/lookup?${params.toString()}`);
+    const result = await apiRequest(`/equipment/lookup?code=${encodeURIComponent(code)}`);
     if (result.matches.length === 1) {
       setRegisteredEquipment(row, result.matches[0]);
       message(`Registered equipment: ${result.matches[0].equipment_name}`);
+    } else if (result.matches.length > 1) {
+      setManualEquipment(row);
+      row.dataset.equipmentMatches = JSON.stringify(result.matches);
+      const choice = row.querySelector('[data-field="plant-choice"]');
+      choice.innerHTML = `<option value="">${htmlEscape(t('Select plant for this equipment'))}</option>${result.matches.map((equipment, index) => {
+        const location = [equipment.plant_name, equipment.line_number != null ? `${t('Line')} ${equipment.line_number}` : equipment.line_name].filter(Boolean).join(' · ');
+        return `<option value="${index}">${htmlEscape(location || equipment.plant_id || t('Unknown plant'))}</option>`;
+      }).join('')}`;
+      choice.hidden = false;
+      choice.focus();
+      message(t('This equipment number is used at more than one plant. Choose the correct plant and line.'), true);
     } else {
       setManualEquipment(row);
       message('This code is not registered. Enter its name. It stays off the plant equipment list until an engineer approves it.');
@@ -196,6 +219,18 @@ function bindActivityInputs(scope) {
     });
     input.addEventListener('change', () => lookupEquipment(input.closest('tr')));
   });
+  scope.querySelectorAll('[data-field="plant-choice"]').forEach((select) => {
+    select.addEventListener('change', () => {
+      if (select.value === '') return;
+      const row = select.closest('tr');
+      const matches = JSON.parse(row.dataset.equipmentMatches || '[]');
+      const equipment = matches[Number(select.value)];
+      if (equipment) {
+        setRegisteredEquipment(row, equipment);
+        message(`${t('Selected equipment')}: ${equipment.equipment_name} · ${equipment.plant_name || equipment.plant_id}`);
+      }
+    });
+  });
   scope.querySelectorAll('[data-field="type"]').forEach((input) => {
     input.addEventListener('change', () => issueHighWorkOrder(input.closest('tr')));
   });
@@ -215,7 +250,7 @@ async function issueHighWorkOrder(row) {
     const current = workOrder?.value.trim() || '';
     if (workOrder) workOrder.value = '';
     if (current && row.dataset.assigned !== 'true') {
-      apiRequest(`/work-orders/${encodeURIComponent(current)}/release-activity`, { method: 'POST' }).catch(() => {});
+      apiRequest(`/work-orders/${encodeURIComponent(current)}/release-activity`, { method: 'POST' }).catch(() => { });
     }
     return;
   }
@@ -305,6 +340,9 @@ function serializeActivities() {
     const name = get('name');
     const selected = [code, name, get('type'), get('failure'), get('action'), get('start'), get('end'), get('downtime')].some(Boolean);
     if (!selected) continue;
+    if (row.querySelector('[data-field="plant-choice"]')?.hidden === false && row.dataset.registered !== 'true') {
+      throw new Error(`Activity row ${row.dataset.row}: choose the plant and line for this equipment number.`);
+    }
     if (!selectedPlantId()) throw new Error('Select a plant at the top of the report.');
     if (!code || !name || !get('type')) {
       throw new Error(`Activity row ${row.dataset.row}: equipment code, machine name, and maintenance type are required.`);
@@ -553,7 +591,7 @@ async function initializeForm() {
     const forms = await apiRequest('/form-numbers');
     const slot = document.getElementById('daily-form-no');
     if (slot && forms?.daily) slot.textContent = forms.daily;
-  } catch (_) {}
+  } catch (_) { }
   const pages = document.getElementById('activity-pages');
   pages.innerHTML = activityPage(1);
   if (typeof applyLanguage === 'function') applyLanguage();
