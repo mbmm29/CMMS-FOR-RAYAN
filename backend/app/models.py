@@ -595,6 +595,7 @@ class MachineRecord(Base):
     record_date: Mapped[date]=mapped_column(Date)
     record_type: Mapped[str]=mapped_column(String(40))
     daily_report_id: Mapped[int|None]=mapped_column(Integer,nullable=True)
+    daily_report_item_id: Mapped[int|None]=mapped_column(Integer,nullable=True,index=True)
     wo_id: Mapped[str|None]=mapped_column(String(60),nullable=True)
     pm_id: Mapped[str|None]=mapped_column(String(60),nullable=True)
     technician_id: Mapped[str|None]=mapped_column(String(50),nullable=True)

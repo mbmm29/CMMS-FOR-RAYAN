@@ -176,9 +176,12 @@ def ensure_additive_columns():
         if 'machine_records' in tables:
             existing = {c['name'] for c in inspector.get_columns('machine_records')}
             with engine.begin() as conn:
+                if 'daily_report_item_id' not in existing:
+                    conn.execute(text('ALTER TABLE machine_records ADD COLUMN daily_report_item_id INTEGER'))
                 for name in ('team_technician_ids', 'team_technicians'):
                     if name not in existing:
                         conn.execute(text(f'ALTER TABLE machine_records ADD COLUMN {name} TEXT'))
+                conn.execute(text('CREATE INDEX IF NOT EXISTS ix_machine_records_daily_report_item_id ON machine_records (daily_report_item_id)'))
         for table in ('work_orders', 'pm_plans'):
             if table not in tables:
                 continue
@@ -4345,6 +4348,32 @@ def merge_machine_records_for_wo(db: Session, wo_id: str | None) -> MachineRecor
     )
     if not rows:
         return None
+    # A daily-report row represents one maintenance item. Never merge separate
+    # report items just because they share a work order number.
+    report_rows = [row for row in rows if row.daily_report_id is not None]
+    if report_rows:
+        keep = max(report_rows, key=_machine_record_fill_score)
+        for extra in rows:
+            if extra.daily_report_id is not None:
+                continue
+            same_context = (
+                extra.equipment_id == keep.equipment_id
+                and extra.record_date == keep.record_date
+                and extra.record_type == keep.record_type
+            )
+            old_action = (extra.action or extra.description or '').strip()
+            report_action = (keep.action or keep.description or '').strip()
+            if not same_context or (old_action and report_action and old_action != report_action):
+                continue
+            for field in (
+                'pm_id', 'technician_id', 'description', 'cause', 'action',
+                'start_time', 'end_time', 'downtime_h', 'spare_parts',
+            ):
+                if getattr(keep, field) in (None, '') and getattr(extra, field) not in (None, ''):
+                    setattr(keep, field, getattr(extra, field))
+            db.delete(extra)
+        db.flush()
+        return keep
     keep = max(rows, key=_machine_record_fill_score)
     for extra in rows:
         if extra.id == keep.id:
@@ -5364,32 +5393,40 @@ def upsert_machine_log_from_daily_item(db: Session, report, row):
     if not equipment_id:
         return None
     wo_id = (getattr(row, 'wo_id', None) or '').strip() or None
-    # Prefer the existing WO-linked row (created on assign / auto-WO) so we never
-    # write a second copy of the same maintenance action.
-    record = merge_machine_records_for_wo(db, wo_id) if wo_id else None
-    if record is None and report.id:
+    item_id = getattr(row, 'id', None)
+    record = None
+    if item_id:
         record = (
             db.query(MachineRecord)
-            .filter_by(
-                daily_report_id=report.id,
-                equipment_id=equipment_id,
-                record_date=report.report_date,
-                record_type=kind,
-                wo_id=wo_id,
+            .filter(MachineRecord.daily_report_item_id == item_id)
+            .order_by(MachineRecord.id.asc())
+            .first()
+        )
+    if record is None and report.id:
+        # Adopt a legacy report row once, then bind future syncs to the item id.
+        record = (
+            db.query(MachineRecord)
+            .filter(
+                MachineRecord.daily_report_id == report.id,
+                MachineRecord.equipment_id == equipment_id,
+                MachineRecord.record_date == report.report_date,
+                MachineRecord.record_type == kind,
+                MachineRecord.daily_report_item_id.is_(None),
             )
             .order_by(MachineRecord.id.asc())
             .first()
         )
-    if record is None and not wo_id:
-        # Reuse a same-day stub for this machine/type when the daily item has no WO yet.
+    if record is None and wo_id:
+        # Reuse only a matching WO-only stub; never take over another report item.
         record = (
             db.query(MachineRecord)
             .filter(
+                MachineRecord.wo_id == wo_id,
                 MachineRecord.equipment_id == equipment_id,
                 MachineRecord.record_date == report.report_date,
                 MachineRecord.record_type == kind,
-                (MachineRecord.wo_id.is_(None)) | (MachineRecord.wo_id == ''),
-                MachineRecord.daily_report_id == report.id,
+                MachineRecord.daily_report_id.is_(None),
+                MachineRecord.daily_report_item_id.is_(None),
             )
             .order_by(MachineRecord.id.asc())
             .first()
@@ -5405,6 +5442,7 @@ def upsert_machine_log_from_daily_item(db: Session, report, row):
     record.record_date = report.report_date
     record.record_type = kind
     record.daily_report_id = report.id
+    record.daily_report_item_id = item_id
     record.wo_id = wo_id
     record.pm_id = getattr(row, 'pm_id', None)
     record.technician_id = report.technician_id
@@ -5420,8 +5458,6 @@ def upsert_machine_log_from_daily_item(db: Session, report, row):
         db, equipment_id, getattr(row, 'spare_parts', None)
     )
     db.flush()
-    if wo_id:
-        record = merge_machine_records_for_wo(db, wo_id) or record
     return record
 
 
@@ -5466,12 +5502,17 @@ def backfill_approved_daily_report_machine_logs(db: Session, report_id: str | No
                 # Isolate each report line. One malformed legacy row must not
                 # prevent the remaining approved reports from being repaired.
                 with db.begin_nested():
-                    existing = db.query(MachineRecord).filter(
-                        MachineRecord.daily_report_id == report.id,
-                        MachineRecord.equipment_id == equipment_id,
-                        MachineRecord.record_date == report.report_date,
-                        MachineRecord.record_type == kind,
+                    existing = db.query(MachineRecord).filter_by(
+                        daily_report_item_id=item.id,
                     ).first()
+                    if existing is None:
+                        existing = db.query(MachineRecord).filter(
+                            MachineRecord.daily_report_id == report.id,
+                            MachineRecord.equipment_id == equipment_id,
+                            MachineRecord.record_date == report.report_date,
+                            MachineRecord.record_type == kind,
+                            MachineRecord.daily_report_item_id.is_(None),
+                        ).first()
                     upsert_machine_log_from_daily_item(db, report, item)
                     db.flush()
                     if existing is None:

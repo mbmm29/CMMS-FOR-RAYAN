@@ -1,4 +1,4 @@
-const CACHE = 'rayan-cmms-shell-53';
+const CACHE = 'rayan-cmms-shell-54';
 const SHELL = [
   '/login.html',
   '/index.html',
