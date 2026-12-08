@@ -5385,11 +5385,38 @@ def machine_log_spare_parts(db: Session, equipment_id: str, report_parts: str | 
 def upsert_machine_log_from_daily_item(db: Session, report, row):
     """Write one daily-report activity into the equipment maintenance log."""
     kind = (getattr(row, 'maintenance_type', None) or '').strip()
-    # Use the same set accepted by daily reports so every valid maintenance
-    # type, including Motor condition and future additions, reaches the log.
-    if kind not in MAINT_TYPES:
+    # Daily report items are the source of truth. Preserve any non-empty type
+    # accepted by historical data, including labels added after this release.
+    if not kind:
         return None
-    equipment_id = (getattr(row, 'equipment_id', None) or getattr(row, 'equipment_code', None) or '').strip()
+    # Older report items can contain a stale equipment_id while equipment_code
+    # still has the displayed machine number. Prefer a registered, plant/line
+    # match from either value so the maintenance entry lands on the right log.
+    candidates = [
+        str(value or '').strip()
+        for value in (getattr(row, 'equipment_id', None), getattr(row, 'equipment_code', None))
+        if str(value or '').strip()
+    ]
+    equipment_id = candidates[0] if candidates else ''
+    for candidate in candidates:
+        matches = db.query(Equipment).filter(
+            func.lower(Equipment.equipment_id) == candidate.lower()
+        ).all()
+        if not matches:
+            continue
+        plant_id = getattr(row, 'plant_id', None)
+        line_id = getattr(row, 'line_id', None)
+        scoped_matches = [
+            equipment for equipment in matches
+            if (not plant_id or equipment.plant_id == plant_id)
+            and (not line_id or equipment.line_id == line_id)
+        ]
+        if scoped_matches:
+            equipment_id = scoped_matches[0].equipment_id
+            break
+        if len({equipment.equipment_id for equipment in matches}) == 1:
+            equipment_id = matches[0].equipment_id
+            break
     if not equipment_id:
         return None
     wo_id = (getattr(row, 'wo_id', None) or '').strip() or None
@@ -5483,6 +5510,8 @@ def backfill_approved_daily_report_machine_logs(db: Session, report_id: str | No
     """Restore and refresh every valid equipment-log entry on approved reports."""
     repaired = 0
     failed = 0
+    skipped = 0
+    item_results = []
     reports_query = db.query(DailyReport).filter(DailyReport.status == 'Approved')
     if report_id:
         reports_query = reports_query.filter(DailyReport.report_id == report_id)
@@ -5491,12 +5520,21 @@ def backfill_approved_daily_report_machine_logs(db: Session, report_id: str | No
         items = db.query(DailyReportItem).filter_by(report_id=report.id).all()
         for item in items:
             kind = (getattr(item, 'maintenance_type', None) or '').strip()
-            equipment_id = (
+            equipment_id = str(
                 getattr(item, 'equipment_id', None)
                 or getattr(item, 'equipment_code', None)
                 or ''
             ).strip()
-            if kind not in MAINT_TYPES or not equipment_id:
+            if not kind or not equipment_id:
+                skipped += 1
+                if report_id:
+                    item_results.append({
+                        'item_id': item.id,
+                        'equipment_id': equipment_id or None,
+                        'maintenance_type': kind or None,
+                        'result': 'skipped',
+                        'reason': 'missing maintenance type or equipment number',
+                    })
                 continue
             try:
                 # Isolate each report line. One malformed legacy row must not
@@ -5517,8 +5555,24 @@ def backfill_approved_daily_report_machine_logs(db: Session, report_id: str | No
                     db.flush()
                     if existing is None:
                         repaired += 1
+                    if report_id:
+                        item_results.append({
+                            'item_id': item.id,
+                            'equipment_id': getattr(item, 'equipment_id', None),
+                            'equipment_code': getattr(item, 'equipment_code', None),
+                            'maintenance_type': kind,
+                            'result': 'added' if existing is None else 'updated',
+                        })
             except Exception:
                 failed += 1
+                if report_id:
+                    item_results.append({
+                        'item_id': item.id,
+                        'equipment_id': getattr(item, 'equipment_id', None),
+                        'equipment_code': getattr(item, 'equipment_code', None),
+                        'maintenance_type': kind,
+                        'result': 'failed',
+                    })
                 logger.exception(
                     'Could not sync approved daily report item to machine log '
                     '(report_id=%s, item_id=%s, equipment_id=%s, type=%s)',
@@ -5529,7 +5583,13 @@ def backfill_approved_daily_report_machine_logs(db: Session, report_id: str | No
         '%s added, %s failed, %s approved reports scanned',
         repaired, failed, len(reports),
     )
-    return {'added': repaired, 'failed': failed, 'reports_scanned': len(reports)}
+    return {
+        'added': repaired,
+        'failed': failed,
+        'skipped': skipped,
+        'reports_scanned': len(reports),
+        'items': item_results,
+    }
 
 def propose_unknown_equipment(db, report, item):
     """Keep an unregistered machine out of the plant register until an engineer approves it."""
