@@ -7258,6 +7258,10 @@ async function paint(page) {
   workspace.className = 'workspace';
   workspace.innerHTML = `<section class="panel"><p class="live-note">${esc(t('Loading live records…'))}</p></section>`;
   try {
+    if (page === 'machine-records' && canMaintain()) {
+      await apiRequest('/machine-records/reconcile-approved-daily-reports', { method: 'POST' });
+      if (store) store.records = await apiRequest('/machine-records');
+    }
     if (!store) await loadStore();
     if (token !== paintToken) return;
     await draw(page);

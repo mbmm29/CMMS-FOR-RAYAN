@@ -5443,11 +5443,14 @@ def sync_machine_log_from_daily_report(db: Session, report, items):
     return len(kept_ids)
 
 
-def backfill_approved_daily_report_machine_logs(db: Session) -> int:
+def backfill_approved_daily_report_machine_logs(db: Session, report_id: str | None = None) -> dict:
     """Restore and refresh every valid equipment-log entry on approved reports."""
     repaired = 0
     failed = 0
-    reports = db.query(DailyReport).filter(DailyReport.status == 'Approved').all()
+    reports_query = db.query(DailyReport).filter(DailyReport.status == 'Approved')
+    if report_id:
+        reports_query = reports_query.filter(DailyReport.report_id == report_id)
+    reports = reports_query.all()
     for report in reports:
         items = db.query(DailyReportItem).filter_by(report_id=report.id).all()
         for item in items:
@@ -5485,7 +5488,7 @@ def backfill_approved_daily_report_machine_logs(db: Session) -> int:
         '%s added, %s failed, %s approved reports scanned',
         repaired, failed, len(reports),
     )
-    return repaired
+    return {'added': repaired, 'failed': failed, 'reports_scanned': len(reports)}
 
 def propose_unknown_equipment(db, report, item):
     """Keep an unregistered machine out of the plant register until an engineer approves it."""
@@ -6572,6 +6575,24 @@ def machine_records(equipment_id:str|None=None,db:Session=Depends(get_db),u=Depe
             clauses.append(MachineRecord.wo_id.in_(wo_ids))
         q = q.filter(or_(*clauses))
     return [as_dict(row) for row in q.order_by(MachineRecord.record_date.desc(),MachineRecord.id.desc()).all()]
+
+
+@app.post('/machine-records/reconcile-approved-daily-reports')
+def reconcile_approved_daily_report_machine_records(
+    report_id: str | None = None,
+    db: Session = Depends(get_db),
+    u=Depends(role(*ENGINEER)),
+):
+    """Repair approved report activities that are missing from equipment logs."""
+    result = backfill_approved_daily_report_machine_logs(db, report_id=report_id)
+    audit(
+        db, u, 'RECONCILE', 'MachineRecord', report_id or 'approved-daily-reports',
+        new=result,
+    )
+    db.commit()
+    return result
+
+
 FORM_NUMBERS = {
     'daily': 'DR',
     'job_order': 'PMF 17-04',
