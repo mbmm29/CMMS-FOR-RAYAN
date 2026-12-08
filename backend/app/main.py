@@ -6718,8 +6718,24 @@ def machine_records(equipment_id:str|None=None,db:Session=Depends(get_db),u=Depe
         report = reports.get(record.daily_report_id)
         order = work_orders.get(record.wo_id)
         if item:
-            payload['plant_id'] = item.plant_id or (report.plant_id if report else None)
+            plant_id = item.plant_id or (report.plant_id if report else None)
+            payload['plant_id'] = plant_id
             payload['line_id'] = item.line_id
+            equipment_matches = db.query(Equipment).filter_by(equipment_id=record.equipment_id).all()
+            plant_matches = [row for row in equipment_matches if not plant_id or row.plant_id == plant_id]
+            if item.line_id and any(row.line_id == item.line_id for row in plant_matches):
+                payload['line_id'] = item.line_id
+            else:
+                entered_line_number = str(item.entered_line_number or '').strip()
+                line = db.query(PlantLine).filter(
+                    PlantLine.plant_id == plant_id,
+                    func.lower(PlantLine.line_number) == entered_line_number.lower(),
+                ).first() if plant_id and entered_line_number else None
+                line_match = next((row for row in plant_matches if line and row.line_id == line.line_id), None)
+                if line_match:
+                    payload['line_id'] = line_match.line_id
+                elif len(plant_matches) == 1:
+                    payload['line_id'] = plant_matches[0].line_id
         elif report:
             payload['plant_id'] = report.plant_id
             linked_items = db.query(DailyReportItem).filter_by(
