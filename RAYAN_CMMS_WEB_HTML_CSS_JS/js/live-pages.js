@@ -3761,8 +3761,18 @@ function drawRecords() {
     chosen = visibleIds[0] || '';
     ui.equipmentId = chosen;
   }
-  const equipment = store.equipment.find((item) => item.equipment_id === chosen) || null;
-  const listed = dedupeLogRows(scoped(store.records).filter(isLogEntry).filter((row) => !chosen || row.equipment_id === chosen));
+  const equipmentMatches = visibleEquipment('').filter((item) => item.equipment_id === chosen);
+  const equipment = equipmentMatches[0]
+    || store.equipment.find((item) => item.equipment_id === chosen)
+    || null;
+  const listed = dedupeLogRows(scoped(store.records).filter(isLogEntry).filter((row) => {
+    if (!chosen || row.equipment_id !== chosen) return !chosen;
+    // Equipment codes may repeat across plants and lines. Reports now carry
+    // their source location so entries are shown only on the matching log.
+    if (equipment && row.plant_id && row.plant_id !== equipment.plant_id) return false;
+    if (equipment && row.line_id && row.line_id !== equipment.line_id) return false;
+    return true;
+  }));
   const rows = listed.filter((row) => ui.tab === 'All' || maintenanceKind(row) === ui.tab)
     .slice()
     .sort((a, b) => String(a.record_date || '').localeCompare(String(b.record_date || '')) || a.id - b.id);

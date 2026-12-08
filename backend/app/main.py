@@ -5397,24 +5397,38 @@ def upsert_machine_log_from_daily_item(db: Session, report, row):
         for value in (getattr(row, 'equipment_id', None), getattr(row, 'equipment_code', None))
         if str(value or '').strip()
     ]
-    equipment_id = candidates[0] if candidates else ''
+    equipment_id = ''
     for candidate in candidates:
         matches = db.query(Equipment).filter(
             func.lower(Equipment.equipment_id) == candidate.lower()
         ).all()
         if not matches:
             continue
-        plant_id = getattr(row, 'plant_id', None)
+        plant_id = getattr(row, 'plant_id', None) or getattr(report, 'plant_id', None)
         line_id = getattr(row, 'line_id', None)
-        scoped_matches = [
-            equipment for equipment in matches
-            if (not plant_id or equipment.plant_id == plant_id)
-            and (not line_id or equipment.line_id == line_id)
-        ]
-        if scoped_matches:
+        plant_matches = [equipment for equipment in matches if not plant_id or equipment.plant_id == plant_id]
+        scoped_matches = [equipment for equipment in plant_matches if not line_id or equipment.line_id == line_id]
+
+        # Legacy reports may retain an obsolete line_id while preserving the
+        # line number the technician selected. Resolve that number in the
+        # report's plant before giving up on the equipment match.
+        if not scoped_matches and plant_id and getattr(row, 'entered_line_number', None):
+            line = db.query(PlantLine).filter(
+                PlantLine.plant_id == plant_id,
+                func.lower(PlantLine.line_number) == str(row.entered_line_number).strip().lower(),
+            ).first()
+            if line:
+                scoped_matches = [equipment for equipment in plant_matches if equipment.line_id == line.line_id]
+
+        if len(scoped_matches) == 1:
             equipment_id = scoped_matches[0].equipment_id
             break
-        if len({equipment.equipment_id for equipment in matches}) == 1:
+        # If only one machine uses the entered code in the report's plant,
+        # its line metadata may be stale but its equipment identity is clear.
+        if not scoped_matches and len(plant_matches) == 1:
+            equipment_id = plant_matches[0].equipment_id
+            break
+        if not plant_id and len(matches) == 1:
             equipment_id = matches[0].equipment_id
             break
     if not equipment_id:
@@ -5551,7 +5565,19 @@ def backfill_approved_daily_report_machine_logs(db: Session, report_id: str | No
                             MachineRecord.record_type == kind,
                             MachineRecord.daily_report_item_id.is_(None),
                         ).first()
-                    upsert_machine_log_from_daily_item(db, report, item)
+                    record = upsert_machine_log_from_daily_item(db, report, item)
+                    if record is None:
+                        failed += 1
+                        if report_id:
+                            item_results.append({
+                                'item_id': item.id,
+                                'equipment_id': getattr(item, 'equipment_id', None),
+                                'equipment_code': getattr(item, 'equipment_code', None),
+                                'maintenance_type': kind,
+                                'result': 'failed',
+                                'reason': 'no unambiguous registered equipment match for report plant and line',
+                            })
+                        continue
                     db.flush()
                     if existing is None:
                         repaired += 1
@@ -6675,7 +6701,45 @@ def machine_records(equipment_id:str|None=None,db:Session=Depends(get_db),u=Depe
         if wo_ids:
             clauses.append(MachineRecord.wo_id.in_(wo_ids))
         q = q.filter(or_(*clauses))
-    return [as_dict(row) for row in q.order_by(MachineRecord.record_date.desc(),MachineRecord.id.desc()).all()]
+    records = q.order_by(MachineRecord.record_date.desc(),MachineRecord.id.desc()).all()
+    report_ids = {row.daily_report_id for row in records if row.daily_report_id}
+    item_ids = {row.daily_report_item_id for row in records if row.daily_report_item_id}
+    order_ids = {row.wo_id for row in records if row.wo_id}
+    reports = {row.id: row for row in db.query(DailyReport).filter(DailyReport.id.in_(report_ids)).all()} if report_ids else {}
+    report_items = {row.id: row for row in db.query(DailyReportItem).filter(DailyReportItem.id.in_(item_ids)).all()} if item_ids else {}
+    work_orders = {row.work_order_id: row for row in db.query(WorkOrder).filter(WorkOrder.work_order_id.in_(order_ids)).all()} if order_ids else {}
+
+    result = []
+    for record in records:
+        payload = as_dict(record)
+        # Equipment numbers can repeat between plants and lines. Attach the
+        # source location so the UI can display each line in the right log.
+        item = report_items.get(record.daily_report_item_id)
+        report = reports.get(record.daily_report_id)
+        order = work_orders.get(record.wo_id)
+        if item:
+            payload['plant_id'] = item.plant_id or (report.plant_id if report else None)
+            payload['line_id'] = item.line_id
+        elif report:
+            payload['plant_id'] = report.plant_id
+            linked_items = db.query(DailyReportItem).filter_by(
+                report_id=report.id, equipment_id=record.equipment_id,
+            ).all()
+            matching_item = next((row for row in linked_items if row.plant_id == report.plant_id), None)
+            payload['line_id'] = matching_item.line_id if matching_item else None
+        elif order:
+            payload['plant_id'] = order.manual_plant_id
+            payload['line_id'] = order.manual_line_id
+            if order.equipment_id:
+                equipment = db.query(Equipment).filter_by(equipment_id=order.equipment_id).all()
+                matching_equipment = next((row for row in equipment if
+                    (not order.manual_plant_id or row.plant_id == order.manual_plant_id)
+                    and (not order.manual_line_id or row.line_id == order.manual_line_id)), None)
+                if matching_equipment:
+                    payload['plant_id'] = matching_equipment.plant_id
+                    payload['line_id'] = matching_equipment.line_id
+        result.append(payload)
+    return result
 
 
 @app.post('/machine-records/reconcile-approved-daily-reports')
