@@ -661,6 +661,11 @@ def create_bootstrap_system():
         except Exception:
             db.rollback()
         try:
+            backfill_approved_daily_report_machine_logs(db)
+            db.commit()
+        except Exception:
+            db.rollback()
+        try:
             release_due_corrective_orders(db)
             events = sync_preventive_dispatches(db)
             db.commit()
@@ -5434,6 +5439,36 @@ def sync_machine_log_from_daily_report(db: Session, report, items):
         db.delete(record)
     return len(kept_ids)
 
+
+def backfill_approved_daily_report_machine_logs(db: Session) -> int:
+    """Restore missing equipment-log entries for already-approved reports."""
+    repaired = 0
+    reports = db.query(DailyReport).filter(DailyReport.status == 'Approved').all()
+    for report in reports:
+        items = db.query(DailyReportItem).filter_by(report_id=report.id).all()
+        for item in items:
+            kind = (getattr(item, 'maintenance_type', None) or '').strip()
+            equipment_id = (
+                getattr(item, 'equipment_id', None)
+                or getattr(item, 'equipment_code', None)
+                or ''
+            ).strip()
+            if kind not in MAINT_TYPES or not equipment_id:
+                continue
+
+            existing = db.query(MachineRecord).filter(
+                MachineRecord.daily_report_id == report.id,
+                MachineRecord.equipment_id == equipment_id,
+                MachineRecord.record_date == report.report_date,
+                MachineRecord.record_type == kind,
+            ).first()
+            if existing:
+                continue
+
+            upsert_machine_log_from_daily_item(db, report, item)
+            repaired += 1
+    return repaired
+
 def propose_unknown_equipment(db, report, item):
     """Keep an unregistered machine out of the plant register until an engineer approves it."""
     if not item.is_manual_entry:
@@ -6190,6 +6225,8 @@ def approve_report(
     r.approved_at = now
     r.approved_by = u.full_name
     r.locked_at = now
+    report_items = db.query(DailyReportItem).filter_by(report_id=r.id).all()
+    sync_machine_log_from_daily_report(db, r, report_items)
     completed_orders = complete_work_orders_on_report(db, r, u, now)
 
     audit(
