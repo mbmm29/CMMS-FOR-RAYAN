@@ -9,6 +9,7 @@ import tempfile
 import zipfile
 from datetime import date, datetime, timedelta, timezone
 import json
+import logging
 import secrets
 import threading
 from pathlib import Path
@@ -39,6 +40,8 @@ from .push_notices import (
     start_phone_notices,
     subscription_count,
 )
+
+logger = logging.getLogger(__name__)
 
 Base.metadata.create_all(bind=engine)
 
@@ -5441,8 +5444,9 @@ def sync_machine_log_from_daily_report(db: Session, report, items):
 
 
 def backfill_approved_daily_report_machine_logs(db: Session) -> int:
-    """Restore missing equipment-log entries for already-approved reports."""
+    """Restore and refresh every valid equipment-log entry on approved reports."""
     repaired = 0
+    failed = 0
     reports = db.query(DailyReport).filter(DailyReport.status == 'Approved').all()
     for report in reports:
         items = db.query(DailyReportItem).filter_by(report_id=report.id).all()
@@ -5455,18 +5459,32 @@ def backfill_approved_daily_report_machine_logs(db: Session) -> int:
             ).strip()
             if kind not in MAINT_TYPES or not equipment_id:
                 continue
-
-            existing = db.query(MachineRecord).filter(
-                MachineRecord.daily_report_id == report.id,
-                MachineRecord.equipment_id == equipment_id,
-                MachineRecord.record_date == report.report_date,
-                MachineRecord.record_type == kind,
-            ).first()
-            if existing:
-                continue
-
-            upsert_machine_log_from_daily_item(db, report, item)
-            repaired += 1
+            try:
+                # Isolate each report line. One malformed legacy row must not
+                # prevent the remaining approved reports from being repaired.
+                with db.begin_nested():
+                    existing = db.query(MachineRecord).filter(
+                        MachineRecord.daily_report_id == report.id,
+                        MachineRecord.equipment_id == equipment_id,
+                        MachineRecord.record_date == report.report_date,
+                        MachineRecord.record_type == kind,
+                    ).first()
+                    upsert_machine_log_from_daily_item(db, report, item)
+                    db.flush()
+                    if existing is None:
+                        repaired += 1
+            except Exception:
+                failed += 1
+                logger.exception(
+                    'Could not sync approved daily report item to machine log '
+                    '(report_id=%s, item_id=%s, equipment_id=%s, type=%s)',
+                    report.report_id, item.id, equipment_id, kind,
+                )
+    logger.info(
+        'Approved daily report machine-log backfill finished: '
+        '%s added, %s failed, %s approved reports scanned',
+        repaired, failed, len(reports),
+    )
     return repaired
 
 def propose_unknown_equipment(db, report, item):
