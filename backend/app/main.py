@@ -5295,17 +5295,6 @@ MAINT_TYPES = {
     "Emergency",
     "Motor condition",
 }
-# Every daily-report activity (inspection, routine, preventive, emergency, …) goes into the equipment log.
-EQUIPMENT_LOG_TYPES = {
-    'Preventive',
-    'Corrective',
-    'Routine',
-    'Inspection',
-    'Emergency',
-    'Lubrication',
-}
-
-
 def machine_log_spare_parts(db: Session, equipment_id: str, report_parts: str | None) -> str | None:
     """Keep only catalog parts linked to this equipment in its maintenance log."""
     if not equipment_id or not report_parts:
@@ -5359,7 +5348,9 @@ def machine_log_spare_parts(db: Session, equipment_id: str, report_parts: str | 
 def upsert_machine_log_from_daily_item(db: Session, report, row):
     """Write one daily-report activity into the equipment maintenance log."""
     kind = (getattr(row, 'maintenance_type', None) or '').strip()
-    if kind not in EQUIPMENT_LOG_TYPES:
+    # Use the same set accepted by daily reports so every valid maintenance
+    # type, including Motor condition and future additions, reaches the log.
+    if kind not in MAINT_TYPES:
         return None
     equipment_id = (getattr(row, 'equipment_id', None) or getattr(row, 'equipment_code', None) or '').strip()
     if not equipment_id:
