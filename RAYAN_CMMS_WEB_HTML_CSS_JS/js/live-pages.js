@@ -145,13 +145,67 @@ function equipmentByCode(code) {
   return rows.find((item) => item.plant_id === ui.annualPlant) || rows[0] || null;
 }
 
+function openEquipmentPlantPicker(row, codeInput, nameInput, matches) {
+  let dialog = document.getElementById('equipment-plant-dialog');
+  if (!dialog) {
+    dialog = document.createElement('dialog');
+    dialog.id = 'equipment-plant-dialog';
+    dialog.className = 'equipment-plant-dialog';
+    document.body.append(dialog);
+  }
+  dialog.innerHTML = `<section class="equipment-plant-picker" role="document"><header><div><h2>${esc(t('Choose equipment plant'))}</h2><p>${esc(t('This equipment number exists at multiple plants. Select the correct plant and line to continue.'))}</p></div><button type="button" class="equipment-picker-close" aria-label="${esc(t('Close'))}">×</button></header><div class="equipment-picker-code">${esc(t('Equipment No.'))}: <b>${esc(codeInput.value.trim())}</b></div><div class="equipment-picker-options">${matches.map((equipment, index) => {
+    const plant = store.plants.find((item) => item.plant_id === equipment.plant_id)?.name || equipment.plant_name || equipment.plant_id || t('Unknown plant');
+    const lineNumber = equipmentLineNumber(equipment) || equipment.line_number;
+    const line = lineNumber != null && lineNumber !== '' ? `${t('Line')} ${lineNumber}` : (equipment.line_name || t('Unknown line'));
+    return `<button type="button" class="equipment-picker-option" data-equipment-option="${index}"><span>${esc(plant)}</span><small>${esc(line)}</small></button>`;
+  }).join('')}</div></section>`;
+  row.dataset.equipmentNeedsPlant = 'true';
+  row.dataset.equipmentMatches = JSON.stringify(matches.map((item) => ({ equipment_id: item.equipment_id, plant_id: item.plant_id, line_id: item.line_id })));
+  row.classList.add('equipment-plant-pending');
+  dialog.querySelector('.equipment-picker-close')?.addEventListener('click', () => dialog.close());
+  dialog.querySelectorAll('[data-equipment-option]').forEach((button) => button.addEventListener('click', () => {
+    const equipment = matches[Number(button.dataset.equipmentOption)];
+    if (!equipment) return;
+    row.dataset.equipmentNeedsPlant = 'false';
+    row.dataset.resolvedEquipmentId = equipment.equipment_id || '';
+    row.dataset.resolvedPlantId = equipment.plant_id || '';
+    row.classList.remove('equipment-plant-pending');
+    nameInput.value = equipment.name || equipment.equipment_name || '';
+    codeInput.value = equipment.equipment_id || codeInput.value;
+    const plantSelect = row.querySelector('[data-field="plant"], [data-field="plant_id"]');
+    if (plantSelect) {
+      plantSelect.value = equipment.plant_id || '';
+      plantSelect.dispatchEvent(new Event('change', { bubbles: true }));
+    }
+    const lineNumber = equipmentLineNumber(equipment) || equipment.line_number;
+    const lineInput = row.querySelector('[data-field="line"]');
+    if (lineInput && lineNumber != null && lineNumber !== '') {
+      lineInput.dataset.resolved = '';
+      lineInput.value = String(lineNumber);
+      if (typeof applyDailyLine === 'function') applyDailyLine(row, lineNumber);
+    }
+    if (equipment.line_id) fillLubePlace(row, equipment.plant_id || '', equipment.line_id);
+    dialog.close();
+    screenNotice(`${t('Selected equipment')}: ${nameInput.value} · ${store.plants.find((item) => item.plant_id === equipment.plant_id)?.name || equipment.plant_name || equipment.plant_id} · ${lineNumber != null && lineNumber !== '' ? `${t('Line')} ${lineNumber}` : equipment.line_name || ''}`);
+    row.scrollIntoView({ behavior: 'smooth', block: 'nearest', inline: 'nearest' });
+  }));
+  if (!dialog.open) dialog.showModal();
+  dialog.querySelector('[data-equipment-option]')?.focus();
+}
+
 function bindEquipmentCode(codeInput, nameInput) {
   let timer = 0;
   const applyKnown = (found) => {
     if (!found) return false;
+    const row = codeInput.closest('tr');
+    if (row) {
+      row.dataset.equipmentNeedsPlant = 'false';
+      row.dataset.resolvedEquipmentId = found.equipment_id || '';
+      row.dataset.resolvedPlantId = found.plant_id || '';
+      row.classList.remove('equipment-plant-pending');
+    }
     nameInput.value = found.name || found.equipment_name || '';
     if (found.equipment_id) codeInput.value = found.equipment_id;
-    const row = codeInput.closest('tr');
     const lineInput = row?.querySelector('[data-field="line"]');
     const lineNumber = equipmentLineNumber(found);
     if (lineInput && lineNumber) {
@@ -171,19 +225,50 @@ function bindEquipmentCode(codeInput, nameInput) {
   const run = async () => {
     const code = codeInput.value.trim();
     if (!code) return;
-    if (applyKnown(equipmentByCode(code))) return;
+    const row = codeInput.closest('tr');
+    const localMatches = store.equipment.filter((item) => String(item.equipment_id).trim().toLowerCase() === code.toLowerCase());
+    if (localMatches.length > 1) {
+      const resolved = row?.dataset.resolvedEquipmentId && row?.dataset.resolvedPlantId
+        ? localMatches.find((item) => item.equipment_id === row.dataset.resolvedEquipmentId && item.plant_id === row.dataset.resolvedPlantId)
+        : null;
+      if (resolved) { applyKnown(resolved); return; }
+      openEquipmentPlantPicker(row, codeInput, nameInput, localMatches);
+      return;
+    }
+    if (localMatches.length === 1 && applyKnown(localMatches[0])) return;
     try {
-      const data = await apiRequest(`/equipment/lookup?code=${encodeURIComponent(code)}${ui.annualPlant ? `&plant_id=${encodeURIComponent(ui.annualPlant)}` : ''}`);
+      const data = await apiRequest(`/equipment/lookup?code=${encodeURIComponent(code)}`);
       if (codeInput.value.trim().toLowerCase() !== code.toLowerCase()) return;
-      const match = (data.matches || [])[0];
+      const matches = data.matches || [];
+      if (matches.length > 1) { openEquipmentPlantPicker(row, codeInput, nameInput, matches); return; }
+      const match = matches[0];
       if (!match) return;
-      applyKnown(match);
-      if (!equipmentByCode(match.equipment_id)) store.equipment.push({ equipment_id: match.equipment_id, name: match.equipment_name, plant_id: match.plant_id, line_id: match.line_id });
+      const normalized = { ...match, name: match.name || match.equipment_name };
+      applyKnown(normalized);
+      if (!store.equipment.some((item) => item.equipment_id === match.equipment_id && item.plant_id === match.plant_id && item.line_id === match.line_id)) store.equipment.push(normalized);
     } catch (exception) {
       /* an unknown number keeps the name typed on the task */
     }
   };
   codeInput.addEventListener('input', () => {
+    const row = codeInput.closest('tr');
+    if (row) {
+      const oldPlant = row.dataset.resolvedPlantId || '';
+      const plantSelect = row.querySelector('[data-field="plant"], [data-field="plant_id"]');
+      if (oldPlant && plantSelect?.value === oldPlant) {
+        plantSelect.value = '';
+        plantSelect.dispatchEvent(new Event('change', { bubbles: true }));
+      }
+      row.dataset.equipmentNeedsPlant = 'false';
+      row.dataset.resolvedEquipmentId = '';
+      row.dataset.resolvedPlantId = '';
+      row.classList.remove('equipment-plant-pending');
+      const lineInput = row.querySelector('[data-field="line"]');
+      if (lineInput) { lineInput.value = ''; delete lineInput.dataset.resolved; }
+      if (row.dataset.lineNumber) delete row.dataset.lineNumber;
+      row.dataset.lineId = '';
+      nameInput.value = '';
+    }
     window.clearTimeout(timer);
     timer = window.setTimeout(run, 250);
   });
@@ -225,7 +310,10 @@ function bindLubeRow(row) {
   plantSelect?.addEventListener('change', () => {
     lineSelect.innerHTML = lubeLineOptions(plantSelect.value, '');
   });
-  const found = matchEquipment(code?.value) || equipmentByCode(code?.value);
+  const codeMatches = store.equipment.filter((item) => String(item.equipment_id).trim().toLowerCase() === String(code?.value || '').trim().toLowerCase());
+  const selectedPlant = plantSelect?.value || '';
+  const scopedMatches = codeMatches.length > 1 ? codeMatches.filter((item) => item.plant_id === selectedPlant) : codeMatches;
+  const found = scopedMatches.length === 1 ? scopedMatches[0] : (codeMatches.length ? null : matchEquipment(code?.value));
   if (found) fillLubePlace(row, found.plant_id || plantSelect?.value || '', found.line_id || lineSelect?.value || '');
   else if (plantSelect) lineSelect.innerHTML = lubeLineOptions(plantSelect.value, lineSelect.value);
   row.querySelector('[data-field="work_type"]')?.addEventListener('change', () => syncLubeQtyUnit(row));
@@ -5618,9 +5706,17 @@ function dailyItemsFromForm() {
     const name = get('name');
     const touched = [code, name, get('type'), get('failure'), get('action'), get('start'), get('end'), get('plant')].some(Boolean);
     if (!touched) return;
+    if (row.dataset.equipmentNeedsPlant === 'true') throw new Error(`${t('Activity row')} ${row.querySelector('.lube-no')?.textContent || ''}: ${t('Choose the correct plant and line for this equipment number before saving.')}`);
     if (!code || !name || !get('type')) throw new Error('Each activity needs an equipment number, a name, and a maintenance type.');
-    const known = equipmentByCode(code);
-    const plantId = get('plant') || known?.plant_id || '';
+    const sameCode = store.equipment.filter((item) => String(item.equipment_id).trim().toLowerCase() === code.toLowerCase());
+    const plantChoice = get('plant');
+    const selectedLineNumber = row.dataset.lineNumber || get('line');
+    const known = sameCode.length > 1
+      ? (sameCode.find((item) => item.plant_id === plantChoice && item.equipment_id === row.dataset.resolvedEquipmentId && item.plant_id === row.dataset.resolvedPlantId)
+        || sameCode.find((item) => item.plant_id === plantChoice && String(equipmentLineNumber(item)) === String(selectedLineNumber))
+        || null)
+      : (sameCode[0] || null);
+    const plantId = plantChoice || known?.plant_id || '';
     if (!plantId) throw new Error('Each activity needs a plant.');
     const start = get('start') || null;
     const end = get('end') || null;
@@ -5660,8 +5756,17 @@ function fillKnownEquipmentRow(row) {
   const name = row.querySelector('[data-field="name"]');
   const line = row.querySelector('[data-field="line"]');
   if (!code || !name) return;
-  const found = matchEquipment(code.value) || matchEquipment(name.value);
+  const codeMatches = store.equipment.filter((item) => String(item.equipment_id).trim().toLowerCase() === String(code.value || '').trim().toLowerCase());
+  const selectedPlant = row.querySelector('[data-field="plant"]')?.value || '';
+  const selectedLine = row.dataset.lineNumber || line?.value || '';
+  const scopedMatches = codeMatches.length > 1
+    ? codeMatches.filter((item) => item.plant_id === selectedPlant && (!selectedLine || String(equipmentLineNumber(item)) === String(selectedLine)))
+    : codeMatches;
+  const found = scopedMatches.length === 1 ? scopedMatches[0] : (codeMatches.length ? null : matchEquipment(name.value));
   if (!found) return;
+  row.dataset.resolvedEquipmentId = found.equipment_id || '';
+  row.dataset.resolvedPlantId = found.plant_id || '';
+  row.dataset.equipmentNeedsPlant = 'false';
   if (!code.value) code.value = found.equipment_id || '';
   if (!name.value) name.value = found.name || '';
   if (found.plant_id) {

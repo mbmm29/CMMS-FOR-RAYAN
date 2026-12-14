@@ -121,6 +121,7 @@ function fillPlantSelect(selected) {
 
 function setRegisteredEquipment(row, equipment) {
   row.dataset.registered = 'true';
+  row.dataset.equipmentNeedsPlant = 'false';
   row.dataset.equipmentId = equipment.equipment_id;
   row.dataset.plantId = equipment.plant_id || '';
   if (equipment.line_id) row.dataset.lineId = equipment.line_id;
@@ -135,6 +136,7 @@ function setRegisteredEquipment(row, equipment) {
   name.readOnly = true;
   name.classList.add('found');
   name.classList.remove('manual');
+  row.classList.remove('equipment-plant-pending');
   const line = row.querySelector('[data-field="line"]');
   if (equipment.line_number != null) {
     line.value = equipment.line_number;
@@ -144,6 +146,7 @@ function setRegisteredEquipment(row, equipment) {
 
 function setManualEquipment(row) {
   row.dataset.registered = 'false';
+  row.dataset.equipmentNeedsPlant = 'false';
   row.dataset.equipmentId = '';
   row.dataset.plantId = '';
   row.dataset.lineId = '';
@@ -157,6 +160,43 @@ function setManualEquipment(row) {
   if (row.dataset.assigned !== 'true') name.readOnly = false;
   name.classList.remove('found');
   name.classList.add('manual');
+  row.classList.remove('equipment-plant-pending');
+  const lineName = row.querySelector('[data-line-name]');
+  if (lineName) lineName.textContent = '';
+}
+
+function openEquipmentPlantPicker(row, matches) {
+  let dialog = document.getElementById('equipment-plant-dialog');
+  if (!dialog) {
+    dialog = document.createElement('dialog');
+    dialog.id = 'equipment-plant-dialog';
+    dialog.className = 'equipment-plant-dialog';
+    document.body.append(dialog);
+  }
+  const code = row.querySelector('[data-field="code"]').value.trim();
+  dialog.innerHTML = `<section class="equipment-plant-picker" role="document"><header><div><h2>${htmlEscape(t('Choose equipment plant'))}</h2><p>${htmlEscape(t('This equipment number exists at multiple plants. Select the correct plant and line to continue.'))}</p></div><button type="button" class="equipment-picker-close" aria-label="${htmlEscape(t('Close'))}">×</button></header><div class="equipment-picker-code">${htmlEscape(t('Equipment No.'))}: <b>${htmlEscape(code)}</b></div><div class="equipment-picker-options">${matches.map((equipment, index) => {
+    const plant = equipment.plant_name || equipment.plant_id || t('Unknown plant');
+    const line = equipment.line_number != null ? `${t('Line')} ${equipment.line_number}` : (equipment.line_name || t('Unknown line'));
+    return `<button type="button" class="equipment-picker-option" data-equipment-option="${index}"><span>${htmlEscape(plant)}</span><small>${htmlEscape(line)}</small></button>`;
+  }).join('')}</div></section>`;
+  row.dataset.equipmentNeedsPlant = 'true';
+  row.classList.add('equipment-plant-pending');
+  const lineName = row.querySelector('[data-line-name]');
+  if (lineName) lineName.textContent = t('Plant selection required');
+  const choice = row.querySelector('[data-field="plant-choice"]');
+  if (choice) choice.hidden = true;
+  dialog.querySelector('.equipment-picker-close')?.addEventListener('click', () => dialog.close());
+  dialog.querySelectorAll('[data-equipment-option]').forEach((button) => button.addEventListener('click', () => {
+    const equipment = matches[Number(button.dataset.equipmentOption)];
+    if (!equipment) return;
+    setRegisteredEquipment(row, equipment);
+    dialog.close();
+    const line = equipment.line_number != null ? `${t('Line')} ${equipment.line_number}` : (equipment.line_name || '');
+    message(`${t('Selected equipment')}: ${equipment.equipment_name} · ${equipment.plant_name || equipment.plant_id}${line ? ` · ${line}` : ''}`);
+    row.scrollIntoView({ behavior: 'smooth', block: 'nearest', inline: 'nearest' });
+  }));
+  if (!dialog.open) dialog.showModal();
+  dialog.querySelector('[data-equipment-option]')?.focus();
 }
 
 function resolveLine(row, lookup = true) {
@@ -189,13 +229,7 @@ async function lookupEquipment(row) {
     } else if (result.matches.length > 1) {
       setManualEquipment(row);
       row.dataset.equipmentMatches = JSON.stringify(result.matches);
-      const choice = row.querySelector('[data-field="plant-choice"]');
-      choice.innerHTML = `<option value="">${htmlEscape(t('Select plant for this equipment'))}</option>${result.matches.map((equipment, index) => {
-        const location = [equipment.plant_name, equipment.line_number != null ? `${t('Line')} ${equipment.line_number}` : equipment.line_name].filter(Boolean).join(' · ');
-        return `<option value="${index}">${htmlEscape(location || equipment.plant_id || t('Unknown plant'))}</option>`;
-      }).join('')}`;
-      choice.hidden = false;
-      choice.focus();
+      openEquipmentPlantPicker(row, result.matches);
       message(t('This equipment number is used at more than one plant. Choose the correct plant and line.'), true);
     } else {
       setManualEquipment(row);
@@ -273,7 +307,7 @@ async function issueHighWorkOrder(row) {
       body: JSON.stringify({
         equipment_code: code,
         equipment_name: name,
-        plant_id: selectedPlantId() || row.dataset.plantId || null,
+        plant_id: row.dataset.registered === 'true' ? row.dataset.plantId : (selectedPlantId() || null),
         line_id: row.dataset.lineId || null,
         maintenance_type: type,
         failure_reason: row.querySelector('[data-field="failure"]').value.trim() || null,
@@ -340,7 +374,7 @@ function serializeActivities() {
     const name = get('name');
     const selected = [code, name, get('type'), get('failure'), get('action'), get('start'), get('end'), get('downtime')].some(Boolean);
     if (!selected) continue;
-    if (row.querySelector('[data-field="plant-choice"]')?.hidden === false && row.dataset.registered !== 'true') {
+    if (row.dataset.equipmentNeedsPlant === 'true') {
       throw new Error(`Activity row ${row.dataset.row}: choose the plant and line for this equipment number.`);
     }
     if (!selectedPlantId()) throw new Error('Select a plant at the top of the report.');

@@ -1,3 +1,40 @@
+/* Duplicate equipment plant picker, optimized for touch screens. */
+.equipment-plant-dialog {
+  width: min(520px, calc(100vw - 28px));
+  max-width: none;
+  max-height: min(86dvh, 760px);
+  padding: 0;
+  overflow: hidden;
+  border: 1px solid #c8a72e;
+  border-radius: 16px;
+  color: #183325;
+  background: #fbfcf8;
+  box-shadow: 0 22px 70px #07170f66;
+}
+.equipment-plant-dialog::backdrop { background: #07170fa8; backdrop-filter: blur(2px); }
+.equipment-plant-picker { max-height: min(86dvh, 760px); display: flex; flex-direction: column; }
+.equipment-plant-picker > header { display: flex; align-items: flex-start; justify-content: space-between; gap: 14px; padding: 18px 20px 14px; border-bottom: 1px solid #d8e3d4; background: #f0f5ed; }
+.equipment-plant-picker h2 { margin: 0; color: #174d36; font-size: 19px; line-height: 1.3; }
+.equipment-plant-picker p { margin: 6px 0 0; color: #46594b; font-size: 14px; line-height: 1.5; }
+.equipment-picker-close { flex: 0 0 38px; width: 38px; height: 38px; border: 1px solid #bfd1bf; border-radius: 9px; background: #fff; color: #183325; font-size: 23px; cursor: pointer; }
+.equipment-picker-code { margin: 14px 20px 8px; padding: 10px 12px; border-inline-start: 4px solid #c8a72e; border-radius: 7px; background: #fff5cf; font-size: 14px; }
+.equipment-picker-options { display: grid; gap: 9px; padding: 4px 20px 20px; overflow-y: auto; overscroll-behavior: contain; }
+.equipment-picker-option { min-height: 62px; display: flex; flex-direction: column; align-items: flex-start; justify-content: center; gap: 4px; padding: 10px 13px; border: 1px solid #cbdac8; border-radius: 10px; background: #fff; color: #183325; text-align: start; cursor: pointer; touch-action: manipulation; }
+.equipment-picker-option span { font-weight: 700; }
+.equipment-picker-option small { color: #506555; font-size: 13px; }
+.equipment-picker-option:hover, .equipment-picker-option:focus-visible { border-color: #c8a72e; background: #fff4c6; outline: 2px solid #c8a72e55; }
+.equipment-plant-pending > td { background-color: #fff8dc !important; }
+@media (max-width: 600px) {
+  .equipment-plant-dialog { width: calc(100vw - 20px); max-height: 88dvh; border-radius: 14px; }
+  .equipment-plant-picker { max-height: 88dvh; }
+  .equipment-plant-picker > header { padding: 15px 14px 12px; }
+  .equipment-plant-picker h2 { font-size: 17px; }
+  .equipment-plant-picker p { font-size: 13px; }
+  .equipment-picker-code { margin: 12px 14px 7px; }
+  .equipment-picker-options { padding: 4px 14px 14px; }
+  .equipment-picker-option { min-height: 60px; font-size: 15px; }
+}
+
 /* Site-wide command-center theme, matching the KPI page in both directions. */ .app,
 .login-page {
   color-scheme:dark
