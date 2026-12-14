@@ -6831,9 +6831,11 @@ function bindSpareOrderRows() {
       const row = target.closest('.spare-order-edit-row');
       const description = row.querySelector('.sawa-description');
       const status = row.querySelector('.sawa-barcode-status');
+      target.removeAttribute('aria-invalid');
       row.dataset.barcodeEdited = 'true';
       status.className = 'sawa-barcode-status';
       status.textContent = '';
+      delete status.dataset.duplicate;
       if (description.dataset.fromBarcode === 'true') {
         description.value = '';
         delete description.dataset.fromBarcode;
@@ -6861,6 +6863,47 @@ function fileDataUrl(file) {
     reader.onerror = () => reject(new Error(t('Could not read item image.')));
     reader.readAsDataURL(file);
   });
+}
+
+function validateSpareOrderBarcodeFields(form) {
+  const firstByBarcode = new Map();
+  const groups = [...form.querySelectorAll('.sawa-order-machine-group')];
+  for (const group of groups) {
+    group.querySelectorAll('.sawa-barcode').forEach((input) => {
+      input.removeAttribute('aria-invalid');
+      const status = input.closest('.spare-order-edit-row')?.querySelector('.sawa-barcode-status');
+      if (status?.dataset.duplicate === 'true') {
+        status.textContent = '';
+        status.className = 'sawa-barcode-status';
+        delete status.dataset.duplicate;
+      }
+    });
+  }
+
+  for (const [machineIndex, group] of groups.entries()) {
+    const rows = [...group.querySelectorAll('.spare-order-edit-row')];
+    for (const [itemIndex, row] of rows.entries()) {
+      const input = row.querySelector('.sawa-barcode');
+      const barcode = input.value.trim();
+      if (!barcode) continue;
+      const key = barcode.toLocaleUpperCase();
+      const first = firstByBarcode.get(key);
+      if (first) {
+        for (const duplicate of [first, { input, machine: machineIndex + 1, item: itemIndex + 1 }]) {
+          duplicate.input.setAttribute('aria-invalid', 'true');
+          const status = duplicate.input.closest('.spare-order-edit-row')?.querySelector('.sawa-barcode-status');
+          if (status) {
+            status.className = 'sawa-barcode-status is-error';
+            status.dataset.duplicate = 'true';
+            status.textContent = `${t('Duplicate barcode')}: ${barcode} · ${t('Item')} ${duplicate.item} (${t('Machine')} ${duplicate.machine})`;
+          }
+        }
+        return `${t('Duplicate barcode')}: ${barcode}. ${t('First used at')} ${t('Machine')} ${first.machine}, ${t('Item')} ${first.item}; ${t('Repeated at')} ${t('Machine')} ${machineIndex + 1}, ${t('Item')} ${itemIndex + 1}.`;
+      }
+      firstByBarcode.set(key, { input, machine: machineIndex + 1, item: itemIndex + 1 });
+    }
+  }
+  return '';
 }
 
 function spareOrderFormHtml(order = null) {
@@ -6920,6 +6963,8 @@ async function saveSparePartsOrder(event) {
   error.textContent = '';
   const machines = [];
   try {
+    const duplicateBarcodeMessage = validateSpareOrderBarcodeFields(form);
+    if (duplicateBarcodeMessage) throw new Error(duplicateBarcodeMessage);
     for (const group of form.querySelectorAll('.sawa-order-machine-group')) {
       const machine = group.querySelector('.sawa-machine-name').value.trim();
       const serial_number = group.querySelector('.sawa-machine-serial').value.trim();

@@ -1913,6 +1913,24 @@ def spare_parts_order_payload(order: SparePartsOrder, user_names=None, change_hi
     }
 
 
+def validate_spare_order_barcodes(machines):
+    """Reject a barcode reused by two item rows in one spare-parts order."""
+    seen = {}
+    for machine_index, machine in enumerate(machines, start=1):
+        for item_index, item in enumerate(machine.items, start=1):
+            barcode = (item.barcode or '').strip()
+            if not barcode:
+                continue
+            first = seen.get(barcode.casefold())
+            if first:
+                raise HTTPException(
+                    400,
+                    f'Duplicate barcode "{barcode}" at machine {machine_index}, '
+                    f'item {item_index}; first used at machine {first[0]}, item {first[1]}.',
+                )
+            seen[barcode.casefold()] = (machine_index, item_index)
+
+
 @app.get('/spare-parts-orders')
 def list_spare_parts_orders(db: Session = Depends(get_db), u=Depends(role(*ENGINEER))):
     rows = db.query(SparePartsOrder).order_by(SparePartsOrder.created_at.desc(), SparePartsOrder.id.desc()).all()
@@ -1948,6 +1966,7 @@ def get_spare_parts_order(order_id: str, db: Session = Depends(get_db), u=Depend
 
 @app.post('/spare-parts-orders')
 def create_spare_parts_order(data: SparePartsOrderCreate, db: Session = Depends(get_db), u=Depends(role(*ENGINEER))):
+    validate_spare_order_barcodes(data.machines)
     order_name = data.order_name.strip()
     if not order_name:
         raise HTTPException(400, 'Enter the order name')
@@ -2080,6 +2099,7 @@ def decode_spare_order_image(row, db, total_image_bytes):
 
 @app.put('/spare-parts-orders/{order_id}')
 def update_spare_parts_order(order_id: str, data: SparePartsOrderUpdate, db: Session = Depends(get_db), u=Depends(role(*ENGINEER))):
+    validate_spare_order_barcodes(data.machines)
     order = db.query(SparePartsOrder).filter_by(order_id=order_id).first()
     if not order:
         raise HTTPException(404, 'Spare parts order not found')
