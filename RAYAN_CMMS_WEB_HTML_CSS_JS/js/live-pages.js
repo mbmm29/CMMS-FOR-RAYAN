@@ -249,6 +249,8 @@ function screenNotice(message, kind = 'ok') {
     document.body.appendChild(node);
   }
   node.textContent = message;
+  node.classList.remove('has-action');
+  node.querySelectorAll('.screen-notice-action').forEach((button) => button.remove());
   node.classList.toggle('error', kind === 'error');
   node.setAttribute('role', kind === 'error' ? 'alert' : 'status');
   node.classList.add('show');
@@ -6898,12 +6900,36 @@ function validateSpareOrderBarcodeFields(form) {
             status.textContent = `${t('Duplicate barcode')}: ${barcode} · ${t('Item')} ${duplicate.item} (${t('Machine')} ${duplicate.machine})`;
           }
         }
-        return `${t('Duplicate barcode')}: ${barcode}. ${t('First used at')} ${t('Machine')} ${first.machine}, ${t('Item')} ${first.item}; ${t('Repeated at')} ${t('Machine')} ${machineIndex + 1}, ${t('Item')} ${itemIndex + 1}.`;
+        return {
+          row,
+          message: `${t('Duplicate barcode')}: ${barcode}. ${t('First used at')} ${t('Machine')} ${first.machine}, ${t('Item')} ${first.item}; ${t('Repeated at')} ${t('Machine')} ${machineIndex + 1}, ${t('Item')} ${itemIndex + 1}.`,
+        };
       }
       firstByBarcode.set(key, { input, machine: machineIndex + 1, item: itemIndex + 1 });
     }
   }
   return '';
+}
+
+function showDuplicateSpareOrderBarcodeNotice(issue) {
+  screenNotice(issue.message, 'error');
+  const notice = document.getElementById('screen-notice');
+  if (!notice || !issue.row) return;
+  notice.classList.add('has-action');
+  const removeButton = document.createElement('button');
+  removeButton.type = 'button';
+  removeButton.className = 'screen-notice-action';
+  removeButton.textContent = t('Delete duplicate item');
+  removeButton.addEventListener('click', () => {
+    const row = issue.row;
+    const group = row.closest('.sawa-order-machine-group');
+    if (!group || !row.isConnected) return;
+    row.remove();
+    group.querySelectorAll('.spare-order-seq').forEach((cell, index) => { cell.textContent = String(index + 1); });
+    notice.classList.remove('has-action');
+    screenNotice(t('Duplicate item removed.'), 'ok');
+  }, { once: true });
+  notice.append(removeButton);
 }
 
 function spareOrderFormHtml(order = null) {
@@ -6963,8 +6989,11 @@ async function saveSparePartsOrder(event) {
   error.textContent = '';
   const machines = [];
   try {
-    const duplicateBarcodeMessage = validateSpareOrderBarcodeFields(form);
-    if (duplicateBarcodeMessage) throw new Error(duplicateBarcodeMessage);
+    const duplicateBarcodeIssue = validateSpareOrderBarcodeFields(form);
+    if (duplicateBarcodeIssue) {
+      showDuplicateSpareOrderBarcodeNotice(duplicateBarcodeIssue);
+      return;
+    }
     for (const group of form.querySelectorAll('.sawa-order-machine-group')) {
       const machine = group.querySelector('.sawa-machine-name').value.trim();
       const serial_number = group.querySelector('.sawa-machine-serial').value.trim();

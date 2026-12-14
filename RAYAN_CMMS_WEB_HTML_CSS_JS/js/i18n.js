@@ -1207,6 +1207,8 @@ const CMMS_AR = {
   'First used at': 'موجود أول مرة في',
   'Repeated at': 'وتكرر في',
   'Item': 'الفقرة',
+  'Delete duplicate item': 'حذف الآيتم المكرر',
+  'Duplicate item removed.': 'تم حذف الآيتم المكرر.',
   'Enter barcode to search by Part No.': 'أدخل الباركود للبحث باستخدام رقم المادة.',
   'Searching spare parts…': 'جارٍ البحث في قطع الغيار…',
   'Part found': 'تم العثور على المادة.',

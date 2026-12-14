@@ -200,6 +200,31 @@ svg.account-avatar {
   background:#b42318;
   box-shadow:0 12px 30px #b4231855
 }
+#screen-notice.has-action {
+  pointer-events:auto;
+  display:flex;
+  align-items:center;
+  justify-content:center;
+  flex-wrap:wrap;
+  gap:10px
+}
+.screen-notice-action {
+  flex:0 0 auto;
+  min-height:34px;
+  padding:6px 12px;
+  border:1px solid #fff9;
+  border-radius:7px;
+  background:#fff;
+  color:#8f2019;
+  font:inherit;
+  font-weight:700;
+  cursor:pointer
+}
+.screen-notice-action:hover,
+.screen-notice-action:focus-visible {
+  background:#fff2d2;
+  outline:2px solid #fff
+}
 .report-alert {
   margin:0 0 12px;
   padding:14px 16px;
