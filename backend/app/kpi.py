@@ -1,7 +1,7 @@
 """Approved CMMS KPI equations.
 
-Availability = Tracked work time ÷ Expected work time × 100
-  Tracked = Expected − Downtime (inverse: more downtime → lower availability)
+Availability = Daily operating time ÷ Expected work time × 100
+  Daily operating time = max(Work day hours − that day's downtime, 0)
   Expected = calendar days in the period × Work day hours (16 or 24).
   Work day is one shared operating day for the whole scope — never multiplied
   by plant count or equipment count. Days without an explicit record follow
@@ -84,6 +84,25 @@ def period_work_hours(
     cursor = window_start
     while cursor <= window_end:
         total += day_work_hours(hours_by_date, cursor, fallback)
+        cursor += timedelta(days=1)
+    return round(total, 2)
+
+
+def tracked_work_hours(
+    window_start: date,
+    window_end: date,
+    hours_by_date: dict[date, int],
+    downtime_by_date: dict,
+    fallback: int = DEFAULT_WORK_DAY_HOURS,
+) -> float:
+    """Sum daily operating hours after subtracting each day's downtime, floored at zero."""
+    if window_end < window_start:
+        return 0.0
+    total = 0.0
+    cursor = window_start
+    while cursor <= window_end:
+        downtime = downtime_by_date.get(cursor, downtime_by_date.get(cursor.isoformat(), 0.0))
+        total += max(day_work_hours(hours_by_date, cursor, fallback) - max(float(downtime or 0), 0), 0)
         cursor += timedelta(days=1)
     return round(total, 2)
 
@@ -369,6 +388,7 @@ def compute_kpi(
         ]
         hours = _blank_hours()
         downtime_hours = _blank_hours()
+        availability_downtime_by_day = {}
         for row in accepted_items:
             kind = row.maintenance_type if row.maintenance_type in hours else 'Routine'
             item_hours = _report_hours(row)
@@ -377,6 +397,12 @@ def compute_kpi(
             # while their shutdown time is omitted from downtime-based KPIs.
             if not _report_received_on_friday(report_by_id[row.report_id]):
                 downtime_hours[kind] += item_hours
+                if kind in {'Preventive', 'Corrective', 'Emergency'}:
+                    report_day = report_by_id[row.report_id].report_date
+                    if isinstance(report_day, datetime):
+                        report_day = report_day.date()
+                    if report_day:
+                        availability_downtime_by_day[report_day] = availability_downtime_by_day.get(report_day, 0.0) + item_hours
         for order in window_orders:
             if order.work_order_id in covered_orders:
                 continue
@@ -384,6 +410,12 @@ def compute_kpi(
             order_hours = _order_hours(order)
             hours[kind] += order_hours
             downtime_hours[kind] += order_hours
+            if kind in {'Preventive', 'Corrective', 'Emergency'}:
+                order_day = order.planned_date or order.request_date
+                if isinstance(order_day, datetime):
+                    order_day = order_day.date()
+                if order_day:
+                    availability_downtime_by_day[order_day] = availability_downtime_by_day.get(order_day, 0.0) + order_hours
         for name in hours:
             hours[name] = round(hours[name], 2)
             downtime_hours[name] = round(downtime_hours[name], 2)
@@ -421,8 +453,11 @@ def compute_kpi(
         # Expected = calendar days × Work day (16/24). Shared for all plants — never × plant/equipment count.
         expected_work = period_work_hours(window_start, window_end, hours_by_date, basis_hours)
         available = expected_work
-        # Tracked = Expected − Downtime (and idle). More downtime ⇒ lower availability.
-        tracked_work = round(max(expected_work - idle - total_down, 0), 2)
+        # Each day contributes its own operating hours; downtime beyond the day's
+        # available hours cannot reduce operating time below zero or spill to another day.
+        tracked_work = tracked_work_hours(
+            window_start, window_end, hours_by_date, availability_downtime_by_day, basis_hours,
+        )
         uptime = tracked_work
         operating = tracked_work
         today_hours = basis_hours
@@ -669,7 +704,9 @@ def compute_kpi(
                 continue
             category_hours = round(sum(grouped.get(key, {}).values()), 2)
             count = int(grouped_count.get(key, 0))
-            tracked_h = max(expected_h - category_hours, 0)
+            tracked_h = tracked_work_hours(
+                window_start, window_end, hours_by_date, grouped.get(key, {}), basis_hours,
+            )
             pareto.append({
                 'id': key,
                 'name': label,

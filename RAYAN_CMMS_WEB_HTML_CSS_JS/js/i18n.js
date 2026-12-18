@@ -722,6 +722,7 @@ const CMMS_AR = {
   'Downtime': 'التوقف',
   'Availability = Tracked work time ÷ Expected work time × 100. Expected work time = equipment × days × work-day hours.': 'الإتاحية = وقت العمل المتتبع ÷ وقت العمل المتوقع × 100. وقت العمل المتوقع = المعدات × الأيام × ساعات الدوام.',
   'Availability = (Expected − Downtime) ÷ Expected × 100. More downtime lowers availability.': 'الإتاحية = (المتوقع − التوقف) ÷ المتوقع × 100. زيادة التوقف تخفّض الإتاحية.',
+  'Availability uses daily operating time: each day’s work-day hours minus that day’s downtime (minimum 0), divided by total expected work time.': 'تُحسب الإتاحية يومياً: ساعات دوام اليوم ناقص توقف ذلك اليوم (بحد أدنى صفر)، ثم تُقسم ساعات التشغيل الناتجة على مجموع ساعات الدوام المتوقعة.',
   'Raises downtime → lowers Availability': 'زيادة التوقف ← انخفاض الإتاحية',
   'No expected work time in this period': 'لا وقت عمل متوقع في هذه الفترة',
   'Availability = Tracked work time ÷ Expected work time × 100. MTBF = operating time ÷ failures. MTTR = corrective hours ÷ corrective events.': 'الإتاحية = وقت العمل المتتبع ÷ وقت العمل المتوقع × 100. متوسط الوقت بين الأعطال % = التشغيل ÷ (التشغيل + التوقف) × 100. متوسط وقت الإصلاح = ساعات الإصلاح ÷ أحداث الإصلاح.',
