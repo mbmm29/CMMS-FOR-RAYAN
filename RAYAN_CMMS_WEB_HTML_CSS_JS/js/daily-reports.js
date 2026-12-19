@@ -182,7 +182,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     const start = (state.page - 1) * state.rows;
     const pageReports = state.filtered.slice(start, start + state.rows);
     body.innerHTML = pageReports.length ? pageReports.map(report => `<tr>
-      <td><input type="checkbox" class="report-checkbox" data-id="${escapeHtml(report.id)}"${report.kind === 'lubrication' || report.status !== 'Approved' ? ' disabled title="Only approved daily reports can be downloaded."' : ''}${state.selectedIds.has(report.id) ? ' checked' : ''}></td>
+      <td><input type="checkbox" class="report-checkbox" data-id="${escapeHtml(report.id)}"${report.status !== 'Approved' ? ' disabled title="Only approved reports can be downloaded."' : ''}${state.selectedIds.has(report.id) ? ' checked' : ''}></td>
       <td><button class="report-link" data-view="${escapeHtml(report.id)}">${escapeHtml(report.id)}</button></td>
       <td>${formatDate(report.date)}</td>
       <td>${escapeHtml(report.shift || '-')}</td>
@@ -195,7 +195,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       <td><button class="view-button" type="button" data-view="${escapeHtml(report.id)}" title="${escapeHtml(report.kind === 'lubrication' ? t('View') : 'Review report')}">${escapeHtml(report.kind === 'lubrication' ? t('View') : 'Review')}</button></td>
     </tr>`).join('') : '<tr><td colspan="11" class="loading-cell">No reports match this view.</td></tr>';
     body.querySelectorAll('[data-view]').forEach(button => button.addEventListener('click', () => openReview([...state.reports, ...state.lubeReports].find(report => report.id === button.dataset.view))));
-    const selectable = state.filtered.filter(report => report.kind !== 'lubrication' && report.status === 'Approved');
+    const selectable = state.filtered.filter(report => report.status === 'Approved');
     const selectAll = document.getElementById('selectAll');
     selectAll.checked = selectable.length > 0 && selectable.every(report => state.selectedIds.has(report.id));
     selectAll.disabled = selectable.length === 0;
@@ -205,7 +205,7 @@ document.addEventListener('DOMContentLoaded', async () => {
 
   function updateDownloadSelection() {
     if (!downloadSelected) return;
-    const selected = [...state.selectedIds].filter(id => state.reports.some(report => report.id === id && report.status === 'Approved'));
+    const selected = [...state.selectedIds].filter(id => [...state.reports, ...state.lubeReports].some(report => report.id === id && report.status === 'Approved'));
     state.selectedIds = new Set(selected);
     downloadSelected.hidden = selected.length === 0;
     downloadSelected.innerHTML = `⇩ ${escapeHtml(t('Download selected reports'))} <span>(${selected.length})</span>`;
@@ -528,7 +528,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     });
     document.getElementById('closeDetails').addEventListener('click', emptyDetails);
     document.getElementById('selectAll').addEventListener('change', event => {
-      state.filtered.filter(report => report.kind !== 'lubrication' && report.status === 'Approved').forEach(report => {
+      state.filtered.filter(report => report.status === 'Approved').forEach(report => {
         if (event.target.checked) state.selectedIds.add(report.id);
         else state.selectedIds.delete(report.id);
       });
@@ -544,8 +544,10 @@ document.addEventListener('DOMContentLoaded', async () => {
       updateDownloadSelection();
     });
     downloadSelected.addEventListener('click', async () => {
-      const ids = [...state.selectedIds].filter(id => state.reports.some(report => report.id === id && report.status === 'Approved'));
-      if (!ids.length) return;
+      const selected = [...state.selectedIds].map(id => [...state.reports, ...state.lubeReports].find(report => report.id === id)).filter(report => report?.status === 'Approved');
+      const ids = selected.filter(report => report.kind !== 'lubrication').map(report => report.id);
+      const lubeIds = selected.filter(report => report.kind === 'lubrication').map(report => report.id);
+      if (!ids.length && !lubeIds.length) return;
       const originalLabel = downloadSelected.innerHTML;
       downloadSelected.disabled = true;
       let frame;
@@ -557,20 +559,24 @@ document.addEventListener('DOMContentLoaded', async () => {
         frame.title = 'Preparing individual report PDFs';
         frame.style.cssText = 'position:fixed;left:-2000px;top:0;width:1600px;height:1200px;border:0;pointer-events:none';
         document.body.append(frame);
-        frame.src = `daily-report-print.html?reports=${encodeURIComponent(ids.join(','))}`;
-        downloadSelected.textContent = `Preparing 0 / ${ids.length} PDFs…`;
+        const query = new URLSearchParams();
+        if (ids.length) query.set('reports', ids.join(','));
+        if (lubeIds.length) query.set('lubrication_reports', lubeIds.join(','));
+        frame.src = `daily-report-print.html?${query.toString()}`;
+        const totalSelected = ids.length + lubeIds.length;
+        downloadSelected.textContent = `Preparing 0 / ${totalSelected} PDFs…`;
         const started = Date.now();
         while (Date.now() - started < 120000) {
           const child = frame.contentDocument;
           const reports = child?.querySelectorAll('.selected-report');
-          if (reports?.length === ids.length) break;
+          if (reports?.length === totalSelected) break;
           const message = child?.getElementById('print-message')?.textContent || '';
           if (message && !message.toLowerCase().includes('loading') && !message.includes('Approved report')) throw new Error(message);
           await pause(250);
         }
         const child = frame.contentWindow;
         const reports = [...(frame.contentDocument?.querySelectorAll('.selected-report') || [])];
-        if (reports.length !== ids.length) throw new Error('The selected reports could not be prepared for export.');
+        if (reports.length !== totalSelected) throw new Error('The selected reports could not be prepared for export.');
         if (typeof child.html2pdf !== 'function') throw new Error('PDF export library did not load. Check the internet connection and try again.');
         await child.document.fonts?.ready;
         await Promise.all([...child.document.images].map(image => image.complete ? Promise.resolve() : new Promise(resolve => {
@@ -590,7 +596,7 @@ document.addEventListener('DOMContentLoaded', async () => {
           const shift = safeName(section.dataset.reportShift) || 'shift';
           let filename = `${date}-${shift}`;
           if (duplicates.get(`${section.dataset.reportDate}-${section.dataset.reportShift}`) > 1) {
-            filename += `-${safeName(section.querySelector('.report-number')?.textContent.match(/DR-[A-Z0-9-]+/)?.[0] || ids[index])}`;
+            filename += `-${safeName(section.dataset.reportId || selected[index]?.id)}`;
           }
           const blob = await child.html2pdf().set({
             margin: 7,
