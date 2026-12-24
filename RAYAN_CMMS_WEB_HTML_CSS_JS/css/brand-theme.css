@@ -2431,8 +2431,8 @@ html body .sawa-order-history h3 {
   font-size:15px
 }
 html body .sawa-order-edit-row .sawa-order-image {
-  width:48px;
-  height:36px;
+  width:68px;
+  height:54px;
   margin:0 0 4px
 }
 html body .sawa-order-edit-row td small {
@@ -2599,6 +2599,7 @@ html body .sawa-order-image {
   display:block;
   width:68px;
   height:54px;
+  max-width:100%;
   object-fit:contain;
   border:1px solid #d7e2d3;
   border-radius:6px;
