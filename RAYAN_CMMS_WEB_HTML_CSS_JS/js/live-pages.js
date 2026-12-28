@@ -4765,8 +4765,9 @@ function buildMaintenanceLogWorkbook(model) {
     if (row !== rowTo || column !== columnTo) merges.push(`${columnLetters(column)}${row}:${columnLetters(columnTo)}${rowTo}`);
   };
   const lastCol = 11;
-  // Keep the full maintenance table close to the page's compact proportions.
-  const columnWidths = [5, 11, 11, 17, 18, 13, 16, 12, 8, 10, 13];
+  // Use the available worksheet width so the maintenance table does not sit
+  // in a narrow block with a large unused area to its right.
+  const columnWidths = [7, 15, 14, 25, 28, 19, 23, 17, 12, 14, 20];
   let row = 1;
   const heights = {};
 
@@ -4812,7 +4813,7 @@ function buildMaintenanceLogWorkbook(model) {
     heights[keyRow] = Math.max(heights[keyRow] || 0, 22);
   });
 
-  row = Math.max(factStart + (model.facts || []).length, keyHeaderRow + 1 + (model.key || []).length) + 1;
+  row = Math.max(factStart + (model.facts || []).length - 1, keyHeaderRow + (model.key || []).length) + 1;
   merge(row, 1, row, lastCol, model.tableTitle, 3);
   heights[row] = 24;
   row += 1;
