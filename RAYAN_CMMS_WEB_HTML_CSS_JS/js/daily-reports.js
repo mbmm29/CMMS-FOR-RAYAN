@@ -327,7 +327,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         <table class="lube-table"><thead><tr><th>${escapeHtml(t('Seq.'))}</th><th>${escapeHtml(t('Machine'))}</th><th>${escapeHtml(t('Maintenance Type'))}</th><th>${escapeHtml(t('Repair Actions'))}</th><th>${escapeHtml(t('Start Time'))}</th><th>${escapeHtml(t('End Time'))}</th><th>${escapeHtml(t('Downtime (hrs)'))}</th></tr></thead><tbody>${activityRows}</tbody></table>
         <section class="daily-parts"><h3>${escapeHtml(t('SPARE PARTS USED'))}</h3><table class="lube-table"><thead><tr><th>${escapeHtml(t('No.'))}</th><th>${escapeHtml(t('Part'))}</th><th>${escapeHtml(t('Part No.'))}</th><th>${escapeHtml(t('Qty'))}</th></tr></thead><tbody>${partRows}</tbody></table></section>
         <label class="daily-notes"><span>${escapeHtml(t('GENERAL NOTES'))}</span><div class="daily-note-box"><textarea readonly>${escapeHtml(report.notes || '')}</textarea><b class="daily-tdt">${escapeHtml(t('TDT'))}: <span title="${escapeHtml(asHours(report.downtime) + ' ' + t('h'))}">${escapeHtml(asClockHours(report.downtime))}</span></b></div></label>
-        ${(report.photos || []).length ? `<section class="daily-photos no-print"><div class="lube-list-head"><h3>${escapeHtml(t('Photos'))}</h3></div><p class="photo-hint">${escapeHtml(t('Each photo prints on a full A3 page.'))}</p><div class="photo-strip" id="review-photo-strip"></div></section>` : ''}
+        ${(report.photos || []).length ? `<section class="daily-photos no-print"><div class="lube-list-head"><h3>${escapeHtml(t('Photos'))}</h3></div><p class="photo-hint">${escapeHtml(t('Each photo prints on a full A4 landscape page.'))}</p><div class="photo-strip" id="review-photo-strip"></div></section>` : ''}
         ${report.returnReason ? `<p class="daily-return no-print">${escapeHtml(t('Rejection reason'))}: ${escapeHtml(report.returnReason)}</p>` : ''}
       </form>
       <div id="review-photo-print"></div>
@@ -603,7 +603,7 @@ document.addEventListener('DOMContentLoaded', async () => {
             filename: `${filename}.pdf`,
             image: { type: 'png', quality: 1 },
             html2canvas: { scale: 3.2, useCORS: true, logging: false, windowWidth: 1600, backgroundColor: '#ffffff', ignoreElements: element => element.classList?.contains('individual-export') },
-            jsPDF: { unit: 'mm', format: 'a3', orientation: 'landscape' },
+            jsPDF: { unit: 'mm', format: 'a4', orientation: 'landscape' },
             pagebreak: { mode: ['css', 'legacy'] },
           }).from(section).outputPdf('blob');
           const objectUrl = URL.createObjectURL(blob);
