@@ -115,11 +115,31 @@ async function loadPrintReport() {
     : `${rendered.length} separate reports · use each report's Download button`;
   const toolbarPrint = document.querySelector('.tool-bar button');
   if (toolbarPrint) toolbarPrint.hidden = rendered.length > 1;
-  paper.querySelectorAll('[data-report-print]').forEach((button) => button.addEventListener('click', () => {
+  paper.querySelectorAll('[data-report-print]').forEach((button) => button.addEventListener('click', async () => {
     const section = button.closest('.selected-report');
     if (!section) return;
     const safePart = (value) => String(value || '').normalize('NFKD').replace(/[^\p{L}\p{N}-]+/gu, '-').replace(/^-+|-+$/g, '');
     const filename = `${safePart(section.dataset.reportDate)}-${safePart(section.dataset.reportShift) || 'Shift'}`;
+    if (section.dataset.reportKind === 'daily') {
+      const originalLabel = button.textContent;
+      try {
+        button.disabled = true;
+        button.textContent = 'Preparing PDF…';
+        const blob = await apiRequest(`/daily-reports/${encodeURIComponent(section.dataset.reportId)}/pdf`, { blob: true });
+        const objectUrl = URL.createObjectURL(blob);
+        const link = document.createElement('a');
+        link.href = objectUrl;
+        link.download = `${filename}.pdf`;
+        link.click();
+        setTimeout(() => URL.revokeObjectURL(objectUrl), 60000);
+      } catch (error) {
+        document.getElementById('print-message').textContent = error?.message || 'PDF export failed.';
+      } finally {
+        button.disabled = false;
+        button.textContent = originalLabel;
+      }
+      return;
+    }
     const originalTitle = document.title;
     document.title = filename;
     document.body.classList.add('print-only-selected');

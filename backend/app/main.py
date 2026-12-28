@@ -1,5 +1,6 @@
 import base64
 import binascii
+from html import escape as html_escape
 import io
 import os
 import re
@@ -40,6 +41,7 @@ from .push_notices import (
     start_phone_notices,
     subscription_count,
 )
+from weasyprint import HTML
 
 logger = logging.getLogger(__name__)
 
@@ -5862,6 +5864,108 @@ def get_report(
 
     items = db.query(DailyReportItem).filter_by(report_id=r.id).all()
     return report_to_dict(r, items, db)
+
+
+@app.get('/daily-reports/{report_id}/pdf')
+def download_daily_report_pdf(
+    report_id: str,
+    db: Session = Depends(get_db),
+    u=Depends(auth),
+):
+    report = load_daily_report(db, report_id, u)
+    if report.status != 'Approved':
+        raise HTTPException(409, 'Only approved reports can be exported.')
+
+    items = db.query(DailyReportItem).filter_by(report_id=report.id).order_by(DailyReportItem.id).all()
+    payload = report_to_dict(report, items, db)
+    report_data = payload['report']
+    item_data = payload['items']
+    plants = {row.plant_id: row.name for row in db.query(Plant).all()}
+    lines = {row.line_id: row for row in db.query(PlantLine).all()}
+    form_no = form_number_map(db).get('daily') or 'DR'
+    technician = report_data.get('technician_name') or '—'
+    date_text = report.report_date.strftime('%d/%m/%Y') if report.report_date else '—'
+    total_downtime = sum(float(row.get('downtime_h') or 0) for row in item_data)
+
+    def safe(value, fallback='—'):
+        text_value = str(value if value not in (None, '') else fallback)
+        return html_escape(text_value, quote=True)
+
+    def time_text(value):
+        text_value = str(value or '').strip()
+        return text_value[:5] if text_value else '—'
+
+    def downtime_text(value):
+        if value is None:
+            return '—'
+        hours = max(0.0, float(value or 0))
+        whole = int(hours)
+        minutes = round((hours - whole) * 60)
+        if minutes == 60:
+            whole += 1
+            minutes = 0
+        return f'{hours:.2f} h · {whole} h {minutes} min'
+
+    rows_html = []
+    for index, item in enumerate(item_data, 1):
+        plant_id = item.get('plant_id') or report_data.get('plant_id')
+        line = lines.get(item.get('line_id'))
+        plant_label = plants.get(plant_id, plant_id or '')
+        line_label = line.name if line else (item.get('entered_line_number') or '')
+        equipment = '<div class="equipment"><strong>' + safe(item.get('equipment_code') or item.get('equipment_id')) + '</strong><span>' + safe(item.get('equipment_name')) + '</span><small>' + safe(plant_label) + (' · ' + safe(line_label, '') if line_label else '') + '</small></div>'
+        actions = '<div class="actions"><strong>' + safe(item.get('failure_reason')) + '</strong><span>' + safe(item.get('action_taken')) + '</span></div>'
+        rows_html.append(
+            '<tr><td class="seq">' + str(index) + '</td><td>' + equipment + '</td><td>' + safe(item.get('maintenance_type')) + '</td><td>' + safe(item.get('work_order_number') or item.get('wo_id')) + '</td><td>' + actions + '</td><td>' + safe(time_text(item.get('downtime_start') or item.get('maintenance_start'))) + '</td><td>' + safe(time_text(item.get('downtime_end') or item.get('maintenance_end'))) + '</td><td>' + safe(downtime_text(item.get('downtime_h'))) + '</td></tr>'
+        )
+    while len(rows_html) < 6:
+        index = len(rows_html) + 1
+        rows_html.append('<tr class="empty"><td class="seq">' + str(index) + '</td><td></td><td></td><td></td><td></td><td></td><td></td><td></td></tr>')
+
+    spare_parts = next((item.get('spare_parts') for item in item_data if item.get('spare_parts')), '') or ''
+    part_rows = []
+    for line_text in str(spare_parts).splitlines():
+        columns = [part.strip() for part in line_text.split('|')]
+        if any(columns):
+            columns += [''] * (3 - len(columns))
+            part_rows.append('<tr><td class="seq">' + str(len(part_rows) + 1) + '</td><td>' + safe(columns[0]) + '</td><td>' + safe(columns[1]) + '</td><td>' + safe(columns[2]) + '</td></tr>')
+    while len(part_rows) < 3:
+        part_rows.append('<tr class="empty"><td class="seq">' + str(len(part_rows) + 1) + '</td><td></td><td></td><td></td></tr>')
+
+    logo_path = Path(__file__).resolve().parents[2] / 'web' / 'logo-rayan.png'
+    logo_data = base64.b64encode(logo_path.read_bytes()).decode('ascii') if logo_path.is_file() else ''
+    logo = f'<img class="logo" src="data:image/png;base64,{logo_data}" alt="RAYAN">' if logo_data else '<strong class="logo-text">RAYAN</strong>'
+    photos = db.query(DailyReportPhoto).filter_by(report_id=report.id).order_by(DailyReportPhoto.position, DailyReportPhoto.id).all()
+    photo_pages = ''.join(
+        '<section class="photo-page"><img src="data:' + safe(photo.content_type, 'image/jpeg') + ';base64,' + base64.b64encode(photo.data).decode('ascii') + '" alt="Report photo"></section>'
+        for photo in photos
+    )
+
+    html = f'''<!doctype html><html lang="en"><head><meta charset="utf-8"><style>
+      @page {{ size:A4 landscape; margin:7mm; @bottom-left {{ content:"RAYAN CMMS · Mechanical Maintenance Department"; color:#64748b; font-size:7pt }} @bottom-right {{ content:"Page " counter(page) " of " counter(pages); color:#64748b; font-size:7pt }} }}
+      * {{ box-sizing:border-box }} body {{ margin:0; color:#1c2d42; font-family:"Noto Naskh Arabic","DejaVu Sans",sans-serif; font-size:8pt }}
+      .head {{ display:grid; grid-template-columns:52mm 1fr 54mm; gap:3mm; align-items:center; min-height:22mm; padding-bottom:2mm; border-bottom:1mm solid #102d49 }} .logo {{ width:48mm; max-height:17mm; object-fit:contain; object-position:left center }} .logo-text {{ color:#245b3a; font-size:22pt }}
+      h1 {{ margin:0; text-align:center; color:#102d49; font-family:"DejaVu Sans",sans-serif; font-size:14pt }} .subtitle {{ margin:1mm 0 0; text-align:center; font-size:10pt }}
+      .meta {{ border:1px solid #c7d3e1; border-collapse:collapse; width:100%; font-size:8pt }} .meta td {{ padding:1.2mm 2mm; border-bottom:1px solid #c7d3e1 }} .meta tr:last-child td {{ border-bottom:0 }} .meta td:first-child {{ width:20mm; color:#526681; font-weight:bold }} .meta td:last-child {{ text-align:right; font-weight:bold }}
+      .summary {{ display:grid; grid-template-columns:1.2fr 1fr 1fr .95fr; margin:3mm 0; border:1px solid #c7d3e1; background:#f7f9fb }} .summary div {{ min-height:12mm; padding:1.5mm 3mm; border-right:1px solid #c7d3e1 }} .summary div:last-child {{ border-right:0 }} .summary span {{ display:block; margin-bottom:1mm; color:#62758e; font-size:7.5pt; font-weight:bold }} .summary strong {{ display:block; font-size:9pt }}
+      h2 {{ margin:0 0 1.5mm; padding-left:2mm; border-left:1mm solid #d27635; color:#193149; font-size:9pt }} table {{ width:100%; border-collapse:collapse; table-layout:fixed }} thead {{ display:table-header-group }} tr {{ page-break-inside:avoid }} th,td {{ border:1px solid #c7d3e1; padding:1.2mm 1.5mm; vertical-align:middle; overflow-wrap:anywhere }} th {{ background:#102d49; color:#fff; text-align:center; font-size:7.5pt }} .activities th:nth-child(1) {{ width:5% }} .activities th:nth-child(2) {{ width:22% }} .activities th:nth-child(3) {{ width:11% }} .activities th:nth-child(4) {{ width:12% }} .activities th:nth-child(5) {{ width:27% }} .activities th:nth-child(6),.activities th:nth-child(7) {{ width:7.5% }} .activities th:nth-child(8) {{ width:8% }} .activities td {{ height:12.5mm; font-size:7.5pt }} .activities tbody tr:nth-child(even) {{ background:#f6f8fa }} .seq {{ text-align:center; font-weight:bold }} .equipment strong,.equipment span,.equipment small,.actions strong,.actions span {{ display:block }} .equipment strong,.actions strong {{ font-weight:bold }} .equipment small {{ margin-top:1mm; color:#51647d; font-size:7pt }}
+      .bottom {{ display:grid; grid-template-columns:1.05fr 1fr; gap:4mm; margin-top:3mm; page-break-inside:avoid }} .bottom-card {{ min-width:0 }} .parts th {{ background:#e5ebf1; color:#24364c; text-align:left }} .parts td,.notes td {{ height:7mm; font-size:8pt }} .notes .body-note {{ height:20mm; vertical-align:top; font-size:9.5pt; font-weight:500; white-space:pre-wrap }} .notes .total {{ height:8mm; background:#f7f9fb; font-size:9pt; font-weight:bold }}
+      .signatures {{ display:grid; grid-template-columns:1fr 1fr; margin-top:2mm; border:1px solid #c7d3e1; page-break-inside:avoid }} .signatures div {{ min-height:14mm; padding:2mm 3mm }} .signatures div+div {{ border-left:1px solid #c7d3e1 }} .signatures span {{ display:block; margin-bottom:1mm; color:#62758e; font-size:7.5pt; font-weight:bold }} .signatures strong {{ font-size:9pt }} .photo-page {{ page-break-before:always; height:196mm; display:flex; justify-content:center; align-items:center }} .photo-page img {{ max-width:100%; max-height:100%; object-fit:contain }}
+    </style></head><body><header class="head">{logo}<div><h1>DAILY MAINTENANCE REPORT</h1><p class="subtitle" dir="rtl">تقرير الصيانة اليومي</p></div><table class="meta"><tr><td>Report No.:</td><td>{safe(report.report_id)}</td></tr><tr><td>Form No.:</td><td>{safe(form_no)}</td></tr><tr><td>Date:</td><td>{safe(date_text)}</td></tr></table></header>
+    <section class="summary"><div><span>SHIFT / الوردية</span><strong>{safe(report.shift)}</strong></div><div><span>TOTAL JOBS / إجمالي الأعمال</span><strong>{len(item_data)} Activities</strong></div><div><span>TOTAL DOWNTIME (TDT)</span><strong>{total_downtime:.2f} h</strong></div><div><span>STATUS / الحالة</span><strong>{safe(report.status)}</strong></div></section>
+    <section><h2>MAINTENANCE ACTIVITIES / الأعمال المنفذة</h2><table class="activities"><thead><tr><th>Seq.</th><th>Machine / Equipment</th><th>Type</th><th>Work Order</th><th>Repair Actions / إجراءات الصيانة</th><th>Start</th><th>End</th><th>Downtime</th></tr></thead><tbody>{''.join(rows_html)}</tbody></table></section>
+    <div class="bottom"><section class="bottom-card"><h2>SPARE PARTS USED / قطع الغيار المستخدمة</h2><table class="parts"><thead><tr><th style="width:11%">No.</th><th style="width:48%">Part Description</th><th style="width:26%">Part No.</th><th style="width:15%">Qty</th></tr></thead><tbody>{''.join(part_rows)}</tbody></table></section><section class="bottom-card"><h2>GENERAL NOTES / الملاحظات العامة</h2><table class="notes"><tbody><tr><td class="body-note" dir="auto">{safe(report.general_notes)}</td></tr><tr><td class="total"><span>Total Downtime (TDT): {total_downtime:.2f} hrs</span><span dir="rtl">إجمالي وقت التوقف: {int(total_downtime)} ساعة و {round((total_downtime % 1) * 60)} دقيقة</span></td></tr></tbody></table></section></div>
+    <section class="signatures"><div><span>TECHNICIAN'S NAME / اسم الفني</span><strong>{safe(technician)}</strong></div><div><span>APPROVED BY / المهندس المعتمد</span><strong>{safe(report.approved_by)}</strong></div></section>{photo_pages}</body></html>'''
+    try:
+        pdf_bytes = HTML(string=html).write_pdf()
+    except Exception as error:
+        logger.exception('Could not render daily report PDF %s', report_id)
+        raise HTTPException(500, 'The report PDF could not be generated.') from error
+    filename = f'RAYAN-CMMS-Daily-Report-{re.sub(r"[^A-Za-z0-9_-]", "-", report.report_id)}.pdf'
+    return Response(
+        content=pdf_bytes,
+        media_type='application/pdf',
+        headers={'Content-Disposition': f'attachment; filename="{filename}"'},
+    )
 
 
 @app.post('/daily-reports/{report_id}/photos')

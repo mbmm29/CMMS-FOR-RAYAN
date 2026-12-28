@@ -287,49 +287,15 @@ document.addEventListener('DOMContentLoaded', async () => {
   async function exportDailyReportPdf(report) {
     const button = document.getElementById('review-export');
     const originalLabel = button?.textContent || t('Export PDF');
-    const frame = document.createElement('iframe');
-    const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
     const safeName = (value) => String(value || '').normalize('NFKD').replace(/[^\p{L}\p{N}-]+/gu, '-').replace(/^-+|-+$/g, '');
     try {
       if (!report || report.status !== 'Approved') throw new Error('Only approved reports can be exported.');
-      if (typeof button !== 'undefined' && button) {
+      if (button) {
         button.disabled = true;
         button.textContent = t('Preparing PDF…');
       }
-      frame.setAttribute('aria-hidden', 'true');
-      frame.title = 'Preparing daily report PDF';
-      frame.style.cssText = 'position:fixed;left:-2000px;top:0;width:1600px;height:1200px;border:0;pointer-events:none';
-      document.body.append(frame);
-      frame.src = `daily-report-print.html?report=${encodeURIComponent(report.id)}`;
-      const started = Date.now();
-      let child;
-      let section;
-      while (Date.now() - started < 120000) {
-        child = frame.contentWindow;
-        section = frame.contentDocument?.querySelector('.selected-report');
-        if (section && typeof child?.html2pdf === 'function') break;
-        const message = frame.contentDocument?.getElementById('print-message')?.textContent || '';
-        if (message && !message.toLowerCase().includes('loading') && !message.includes('Approved report')) throw new Error(message);
-        await pause(200);
-      }
-      if (!section || typeof child?.html2pdf !== 'function') throw new Error('The report PDF could not be prepared. Refresh the page and try again.');
-      await child.document.fonts?.ready;
-      await Promise.all([...child.document.images].map((image) => image.complete ? Promise.resolve() : new Promise((resolve) => {
-        image.addEventListener('load', resolve, { once: true });
-        image.addEventListener('error', resolve, { once: true });
-        setTimeout(resolve, 10000);
-      })));
-      Object.assign(section.style, { width: '283mm', maxWidth: '283mm', margin: '0', padding: '0' });
-      if (button) button.textContent = t('Exporting PDF…');
-      const filename = `${safeName(section.dataset.reportDate) || 'report'}-${safeName(section.dataset.reportShift) || 'shift'}.pdf`;
-      const blob = await child.html2pdf().set({
-        margin: 7,
-        filename,
-        image: { type: 'png', quality: 1 },
-        html2canvas: { scale: 3.2, useCORS: true, logging: false, windowWidth: 1600, backgroundColor: '#ffffff', ignoreElements: (element) => element.classList?.contains('individual-export') },
-        jsPDF: { unit: 'mm', format: 'a4', orientation: 'landscape' },
-        pagebreak: { mode: ['css', 'legacy'] },
-      }).from(section).outputPdf('blob');
+      const filename = `${safeName(report.date) || 'report'}-${safeName(report.shift) || 'shift'}.pdf`;
+      const blob = await apiRequest(`/daily-reports/${encodeURIComponent(report.id)}/pdf`, { blob: true });
       const objectUrl = URL.createObjectURL(blob);
       const link = document.createElement('a');
       link.href = objectUrl;
@@ -342,7 +308,6 @@ document.addEventListener('DOMContentLoaded', async () => {
     } catch (error) {
       showNotice(error?.message || 'PDF export failed.', true);
     } finally {
-      frame.remove();
       if (button) {
         button.disabled = false;
         button.textContent = originalLabel;
@@ -649,14 +614,16 @@ document.addEventListener('DOMContentLoaded', async () => {
           if (duplicates.get(`${section.dataset.reportDate}-${section.dataset.reportShift}`) > 1) {
             filename += `-${safeName(section.dataset.reportId || selected[index]?.id)}`;
           }
-          const blob = await child.html2pdf().set({
-            margin: 7,
-            filename: `${filename}.pdf`,
-            image: { type: 'png', quality: 1 },
-            html2canvas: { scale: 3.2, useCORS: true, logging: false, windowWidth: 1600, backgroundColor: '#ffffff', ignoreElements: element => element.classList?.contains('individual-export') },
-            jsPDF: { unit: 'mm', format: 'a4', orientation: 'landscape' },
-            pagebreak: { mode: ['css', 'legacy'] },
-          }).from(section).outputPdf('blob');
+          const blob = section.dataset.reportKind === 'daily'
+            ? await apiRequest(`/daily-reports/${encodeURIComponent(section.dataset.reportId)}/pdf`, { blob: true })
+            : await child.html2pdf().set({
+              margin: 7,
+              filename: `${filename}.pdf`,
+              image: { type: 'png', quality: 1 },
+              html2canvas: { scale: 3.2, useCORS: true, logging: false, windowWidth: 1600, backgroundColor: '#ffffff', ignoreElements: element => element.classList?.contains('individual-export') },
+              jsPDF: { unit: 'mm', format: 'a4', orientation: 'landscape' },
+              pagebreak: { mode: ['css', 'legacy'] },
+            }).from(section).outputPdf('blob');
           const objectUrl = URL.createObjectURL(blob);
           const link = document.createElement('a');
           link.href = objectUrl;
