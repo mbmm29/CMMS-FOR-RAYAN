@@ -841,7 +841,7 @@ function applyEquipmentQuery(raw) {
       const matches = visibleEquipment();
       if (matches.length === 1) {
         ui.equipmentId = matches[0].equipment_id;
-        ui.rowKey = matches[0].equipment_id;
+        ui.rowKey = equipmentRowKey(matches[0]);
       } else {
         ui.rowKey = '';
         if (!matches.length) toast(t('No equipment found'));
@@ -1644,16 +1644,18 @@ function assetList(selectedCode, options = {}) {
   }
   if (Array.isArray(options.orderIds) && options.orderIds.length) {
     const order = new Map(options.orderIds.map((id, index) => [id, index]));
-    items.sort((a, b) => (order.get(a.equipment_id) ?? 9999) - (order.get(b.equipment_id) ?? 9999));
+    const identityOf = (item) => options.identityKey ? equipmentRowKey(item) : item.equipment_id;
+    items.sort((a, b) => (order.get(identityOf(a)) ?? 9999) - (order.get(identityOf(b)) ?? 9999));
   }
   items = items.filter((item) => equipmentMatchesQuery(item));
   return `<aside class="equipment-list">${options.recordFilters ? filtersHtml({ className: 'record-filters' }) : ''}<h3>${esc(t(heading))}</h3><label class="mini-search">⌕ <input id="asset-search" placeholder="${esc(t('Search equipment...'))}"></label>${items.map((item) => {
+    const identity = options.identityKey ? equipmentRowKey(item) : item.equipment_id;
     const missing = markMissingSop && withSop && !withSop.has(item.equipment_id);
-    const classes = `asset${item.equipment_id === selectedCode ? ' selected' : ''}${missing ? ' missing-sop' : ''}`;
+    const classes = `asset${identity === selectedCode ? ' selected' : ''}${missing ? ' missing-sop' : ''}`;
     const title = missing ? ` title="${esc(t('No SOP file'))}"` : '';
-    const count = counts ? counts[item.equipment_id] : null;
+    const count = counts ? counts[identity] : null;
     const countBadge = count != null ? `<em class="asset-count" title="${esc(t('Maintenance actions'))}">${esc(String(count))}</em>` : '';
-    return `<div class="${classes}" data-asset="${esc(item.equipment_id)}"${title}><span class="asset-icon">⚙</span><span><b>${esc(item.equipment_id)}</b><small>${esc(item.name)}</small>${missing ? `<em class="sop-missing-tag">${esc(t('No SOP'))}</em>` : ''}</span>${countBadge}</div>`;
+    return `<div class="${classes}" data-asset="${esc(identity)}"${title}><span class="asset-icon">⚙</span><span><b>${esc(item.equipment_id)}</b><small>${esc(item.name)}</small>${missing ? `<em class="sop-missing-tag">${esc(t('No SOP'))}</em>` : ''}</span>${countBadge}</div>`;
   }).join('') || `<p class="live-note">${esc(t(emptyNote))}</p>`}</aside>`;
 }
 
@@ -3719,6 +3721,17 @@ function isLogEntry(row) {
   return Boolean(maintenanceKind(row));
 }
 
+function machineRecordMatchesEquipment(row, equipment) {
+  if (!row || !equipment || row.equipment_id !== equipment.equipment_id) return false;
+  if (row.plant_id && row.plant_id !== equipment.plant_id) return false;
+  if (row.line_id && row.line_id !== equipment.line_id) return false;
+  if (row.plant_id && row.line_id) return true;
+  const candidates = (store?.equipment || []).filter((item) => item.equipment_id === row.equipment_id
+    && (!row.plant_id || item.plant_id === row.plant_id)
+    && (!row.line_id || item.line_id === row.line_id));
+  return candidates.length === 1 && equipmentRowKey(candidates[0]) === equipmentRowKey(equipment);
+}
+
 function logRowFillScore(row) {
   return (
     (row?.daily_report_id ? 4 : 0)
@@ -3747,22 +3760,21 @@ function dedupeLogRows(rows) {
 }
 
 function topEquipmentByLogCount(limit = 10) {
-  const counts = new Map();
-  for (const row of dedupeLogRows(scoped(store.records || []).filter(isLogEntry))) {
-    if (!row.equipment_id) continue;
-    counts.set(row.equipment_id, (counts.get(row.equipment_id) || 0) + 1);
-  }
+  const records = dedupeLogRows(scoped(store.records || []).filter(isLogEntry));
   const plants = selectedPlantIds();
   const ranked = (store?.equipment || [])
     .filter((item) => {
-      if (!counts.has(item.equipment_id)) return false;
+      if (!records.some((row) => machineRecordMatchesEquipment(row, item))) return false;
       if (plants.length && !plants.includes(item.plant_id)) return false;
       if (!plants.length && ui.plantId && item.plant_id !== ui.plantId) return false;
       if (ui.lineId && item.line_id !== ui.lineId) return false;
       if (ui.sectionId && item.section_id !== ui.sectionId) return false;
       return true;
     })
-    .map((item) => ({ item, count: counts.get(item.equipment_id) || 0 }))
+    .map((item) => ({
+      item,
+      count: records.filter((row) => machineRecordMatchesEquipment(row, item)).length,
+    }))
     .sort((a, b) => b.count - a.count || String(a.item.equipment_id).localeCompare(String(b.item.equipment_id)))
     .slice(0, limit);
   return ranked;
@@ -3839,29 +3851,29 @@ function machineLogPaper(equipment, rows) {
 function drawRecords() {
   const ranked = topEquipmentByLogCount(Number.MAX_SAFE_INTEGER);
   const top = ranked.slice(0, 10);
-  const topIds = top.map((row) => row.item.equipment_id);
-  const countById = Object.fromEntries(ranked.map((row) => [row.item.equipment_id, row.count]));
-  let chosen = ui.equipmentId;
+  const topKeys = top.map((row) => equipmentRowKey(row.item));
+  const countByKey = Object.fromEntries(ranked.map((row) => [equipmentRowKey(row.item), row.count]));
+  const previousMatches = visibleEquipment('').filter((item) => item.equipment_id === ui.equipmentId);
+  let chosenKey = ui.rowKey.includes('::')
+    ? ui.rowKey
+    : (previousMatches.length === 1 ? equipmentRowKey(previousMatches[0]) : '');
   const searching = Boolean(String(ui.equipmentQuery || '').trim());
-  const listItems = searching || (chosen && !topIds.includes(chosen))
+  const listItems = searching || (chosenKey && !topKeys.includes(chosenKey))
     ? visibleEquipment()
     : top.map((row) => row.item);
-  const visibleIds = listItems.map((item) => item.equipment_id);
-  if (chosen && !visibleIds.includes(chosen)) {
-    chosen = visibleIds[0] || '';
-    ui.equipmentId = chosen;
+  const visibleKeys = listItems.map(equipmentRowKey);
+  if (chosenKey && !visibleKeys.includes(chosenKey)) {
+    chosenKey = '';
+    ui.equipmentId = '';
+    ui.rowKey = '';
   }
-  const equipmentMatches = visibleEquipment('').filter((item) => item.equipment_id === chosen);
-  const equipment = equipmentMatches[0]
-    || store.equipment.find((item) => item.equipment_id === chosen)
-    || null;
+  const equipment = listItems.find((item) => equipmentRowKey(item) === chosenKey) || null;
+  if (equipment) {
+    ui.equipmentId = equipment.equipment_id;
+    ui.rowKey = chosenKey;
+  }
   const listed = dedupeLogRows(scoped(store.records).filter(isLogEntry).filter((row) => {
-    if (!chosen || row.equipment_id !== chosen) return !chosen;
-    // Equipment codes may repeat across plants and lines. Reports now carry
-    // their source location so entries are shown only on the matching log.
-    if (equipment && row.plant_id && row.plant_id !== equipment.plant_id) return false;
-    if (equipment && row.line_id && row.line_id !== equipment.line_id) return false;
-    return true;
+    return machineRecordMatchesEquipment(row, equipment);
   }));
   const rows = listed.filter((row) => ui.tab === 'All' || maintenanceKind(row) === ui.tab)
     .slice()
@@ -3876,19 +3888,20 @@ function drawRecords() {
   ]);
   dateLabel(listed.map((row) => row.record_date));
   document.getElementById('workspace').className = 'workspace log-board';
-  document.getElementById('workspace').innerHTML = `<section class="panel"><div class="split">${assetList(chosen, {
+  document.getElementById('workspace').innerHTML = `<section class="panel"><div class="split">${assetList(chosenKey, {
     items: listItems,
-    orderIds: ranked.map((row) => row.item.equipment_id),
-    counts: countById,
+    orderIds: ranked.map((row) => equipmentRowKey(row.item)),
+    counts: countByKey,
+    identityKey: true,
     heading: 'Top 10 by maintenance',
     emptyNote: searching ? 'No equipment found' : 'No equipment with maintenance actions yet.',
     recordFilters: true,
-  })}<div class="asset-view">${tabsHtml(['All', 'Preventive', 'Corrective', 'Emergency', 'Routine', 'Inspection', 'Oil change'])}${chosen ? `${machineLogPaper(equipment, rows)}<div id="equipment-log-motor" class="equipment-motor log-temp-panel"></div>` : `<p class="live-note">${esc(t('Select a machine to open its maintenance log.'))}</p>`}</div></div></section>`;
+  })}<div class="asset-view">${tabsHtml(['All', 'Preventive', 'Corrective', 'Emergency', 'Routine', 'Inspection', 'Oil change'])}${equipment ? `${machineLogPaper(equipment, rows)}<div id="equipment-log-motor" class="equipment-motor log-temp-panel"></div>` : `<p class="live-note">${esc(t('Select a machine to open its maintenance log.'))}</p>`}</div></div></section>`;
   bindAssets();
   bindFilters();
   bindRows();
   bindDeletes();
-  if (chosen && equipment) loadEquipmentMotor(equipment, { boxId: 'equipment-log-motor', tempOnly: true });
+  if (equipment) loadEquipmentMotor(equipment, { boxId: 'equipment-log-motor', tempOnly: true });
   document.getElementById('machine-log')?.addEventListener('submit', async (event) => {
     event.preventDefault();
     if (!canMaintain() || !equipment) return;
@@ -4397,7 +4410,7 @@ function bindRows() {
   document.querySelectorAll('[data-tab]').forEach((button) => button.addEventListener('click', () => {
     ui.tab = button.dataset.tab;
     ui.mode = 'view';
-    ui.rowKey = '';
+    if (ui.page !== 'machine-records') ui.rowKey = '';
     draw(ui.page);
   }));
   document.querySelectorAll('[data-row]').forEach((row) => row.addEventListener('click', () => {
@@ -4420,8 +4433,15 @@ function bindRows() {
 
 function bindAssets() {
   document.querySelectorAll('[data-asset]').forEach((item) => item.addEventListener('click', () => {
-    ui.equipmentId = ui.equipmentId === item.dataset.asset ? '' : item.dataset.asset;
-    ui.rowKey = '';
+    if (ui.page === 'machine-records') {
+      const nextKey = item.dataset.asset;
+      const next = parseEquipmentRowKey(nextKey);
+      ui.rowKey = ui.rowKey === nextKey ? '' : nextKey;
+      ui.equipmentId = ui.rowKey ? next.equipment_id : '';
+    } else {
+      ui.equipmentId = ui.equipmentId === item.dataset.asset ? '' : item.dataset.asset;
+    }
+    if (ui.page !== 'machine-records') ui.rowKey = '';
     draw(ui.page);
   }));
   document.getElementById('asset-search')?.addEventListener('input', (event) => {
@@ -4629,7 +4649,7 @@ function workbookStyles() {
 <border><left/><right/><top/><bottom style="thin"><color rgb="FF8EABDA"/></bottom><diagonal/></border>
 </borders>
 <cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>
-<cellXfs count="17">
+<cellXfs count="22">
 <xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>
 <xf numFmtId="0" fontId="1" fillId="0" borderId="0" xfId="0" applyFont="1" applyAlignment="1"><alignment horizontal="center" vertical="center" wrapText="1"/></xf>
 <xf numFmtId="0" fontId="2" fillId="0" borderId="0" xfId="0" applyFont="1" applyAlignment="1"><alignment horizontal="center" vertical="center" wrapText="1"/></xf>
@@ -4647,6 +4667,11 @@ function workbookStyles() {
 <xf numFmtId="0" fontId="5" fillId="0" borderId="1" xfId="0" applyBorder="1" applyAlignment="1"><alignment horizontal="right" vertical="center" wrapText="1"/></xf>
 <xf numFmtId="164" fontId="4" fillId="2" borderId="1" xfId="0" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>
 <xf numFmtId="164" fontId="3" fillId="0" borderId="1" xfId="0" applyNumberFormat="1" applyFont="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>
+<xf numFmtId="0" fontId="1" fillId="2" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center" wrapText="1"/></xf>
+<xf numFmtId="0" fontId="2" fillId="0" borderId="1" xfId="0" applyFont="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center" wrapText="1"/></xf>
+<xf numFmtId="0" fontId="4" fillId="2" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="left" vertical="center" wrapText="1"/></xf>
+<xf numFmtId="0" fontId="3" fillId="0" borderId="1" xfId="0" applyFont="1" applyBorder="1" applyAlignment="1"><alignment horizontal="right" vertical="center" wrapText="1"/></xf>
+<xf numFmtId="0" fontId="3" fillId="2" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center" wrapText="1"/></xf>
 </cellXfs>
 </styleSheet>`;
 }
@@ -4773,12 +4798,13 @@ function buildMaintenanceLogWorkbook(model) {
 
   // Mirror the page layout: logo/title/form details across the top.
   const meta = model.meta || [];
-  merge(1, 4, 1, 7, model.title, 1);
-  merge(2, 4, 2, 7, model.department, 2);
+  merge(1, 1, 4, 3, '', 21);
+  merge(1, 4, 1, 7, model.title, 17);
+  merge(2, 4, 2, 7, model.department, 18);
   meta.slice(0, 4).forEach((item, index) => {
     const metaRow = index + 1;
-    merge(metaRow, 8, metaRow, 9, item.label, labelStyle);
-    merge(metaRow, 10, metaRow, lastCol, item.value == null || item.value === '' ? '—' : item.value, valueStyle);
+    merge(metaRow, 8, metaRow, 9, item.label, 19);
+    merge(metaRow, 10, metaRow, lastCol, item.value == null || item.value === '' ? '—' : item.value, 20);
     heights[metaRow] = Math.max(heights[metaRow] || 0, 22);
   });
   heights[1] = Math.max(heights[1] || 0, 30);
@@ -4787,12 +4813,12 @@ function buildMaintenanceLogWorkbook(model) {
   heights[4] = Math.max(heights[4] || 0, 22);
 
   row = 5;
-  merge(row, 1, row, lastCol, model.approved, 3);
+  merge(row, 1, row, lastCol, model.approved, 21);
   heights[row] = 22;
   row += 1;
 
-  merge(row, 1, row, 5, model.equipmentTitle, 3);
-  merge(row, 6, row, lastCol, model.keyTitle, 3);
+  merge(row, 1, row, 5, model.equipmentTitle, 21);
+  merge(row, 6, row, lastCol, model.keyTitle, 21);
   heights[row] = 24;
   const factStart = row + 1;
   (model.facts || []).forEach((item, index) => {
@@ -4944,13 +4970,16 @@ function maintenanceLogWorkbook(equipment, rows, logo) {
 }
 
 async function exportRecords() {
-  const chosen = ui.equipmentId;
-  const equipment = (store.equipment || []).find((item) => item.equipment_id === chosen) || null;
+  const selected = parseEquipmentRowKey(ui.rowKey);
+  const chosen = selected.equipment_id || ui.equipmentId;
+  const equipment = (store.equipment || []).find((item) => item.equipment_id === chosen
+    && (!selected.plant_id || item.plant_id === selected.plant_id)
+    && (!selected.line_id || item.line_id === selected.line_id)) || null;
   if (!equipment) {
     toast(t('Select a machine to open its maintenance log.'));
     return;
   }
-  const rows = dedupeLogRows(scoped(store.records || []).filter((row) => row.equipment_id === chosen && isLogEntry(row)))
+  const rows = dedupeLogRows(scoped(store.records || []).filter((row) => machineRecordMatchesEquipment(row, equipment) && isLogEntry(row)))
     .filter((row) => ui.tab === 'All' || maintenanceKind(row) === ui.tab)
     .sort((a, b) => String(a.record_date || '').localeCompare(String(b.record_date || '')) || Number(a.id) - Number(b.id));
   const blob = maintenanceLogWorkbook(equipment, rows, await loadMaintenanceLogLogo());
