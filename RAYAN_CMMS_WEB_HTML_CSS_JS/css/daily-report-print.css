@@ -247,6 +247,28 @@
 }
 
 /* A4 landscape maintenance report layout aligned to the approved RAYAN sample. */
+.reports-layout.reviewing {
+  display:block
+}
+.reports-layout.reviewing>.reports-panel {
+  display:none
+}
+.reports-layout.reviewing>.details-panel {
+  width:100%;
+  min-height:0
+}
+.reports-layout.reviewing .details-header {
+  display:none
+}
+.reports-layout.reviewing .details-content {
+  padding:14px
+}
+.reports-layout.reviewing .report-review-paper {
+  width:100%;
+  max-width:none;
+  margin:0;
+  padding:0
+}
 .report-head {
   grid-template-columns:55mm minmax(0,1fr) 54mm;
   gap:3mm;

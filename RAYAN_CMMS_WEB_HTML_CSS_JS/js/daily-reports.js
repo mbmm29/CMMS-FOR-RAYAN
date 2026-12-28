@@ -284,6 +284,72 @@ document.addEventListener('DOMContentLoaded', async () => {
     document.getElementById('review-delete')?.addEventListener('click', deleteSelected);
   }
 
+  async function exportDailyReportPdf(report) {
+    const button = document.getElementById('review-export');
+    const originalLabel = button?.textContent || t('Export PDF');
+    const frame = document.createElement('iframe');
+    const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+    const safeName = (value) => String(value || '').normalize('NFKD').replace(/[^\p{L}\p{N}-]+/gu, '-').replace(/^-+|-+$/g, '');
+    try {
+      if (!report || report.status !== 'Approved') throw new Error('Only approved reports can be exported.');
+      if (typeof button !== 'undefined' && button) {
+        button.disabled = true;
+        button.textContent = t('Preparing PDF…');
+      }
+      frame.setAttribute('aria-hidden', 'true');
+      frame.title = 'Preparing daily report PDF';
+      frame.style.cssText = 'position:fixed;left:-2000px;top:0;width:1600px;height:1200px;border:0;pointer-events:none';
+      document.body.append(frame);
+      frame.src = `daily-report-print.html?report=${encodeURIComponent(report.id)}`;
+      const started = Date.now();
+      let child;
+      let section;
+      while (Date.now() - started < 120000) {
+        child = frame.contentWindow;
+        section = frame.contentDocument?.querySelector('.selected-report');
+        if (section && typeof child?.html2pdf === 'function') break;
+        const message = frame.contentDocument?.getElementById('print-message')?.textContent || '';
+        if (message && !message.toLowerCase().includes('loading') && !message.includes('Approved report')) throw new Error(message);
+        await pause(200);
+      }
+      if (!section || typeof child?.html2pdf !== 'function') throw new Error('The report PDF could not be prepared. Refresh the page and try again.');
+      await child.document.fonts?.ready;
+      await Promise.all([...child.document.images].map((image) => image.complete ? Promise.resolve() : new Promise((resolve) => {
+        image.addEventListener('load', resolve, { once: true });
+        image.addEventListener('error', resolve, { once: true });
+        setTimeout(resolve, 10000);
+      })));
+      Object.assign(section.style, { width: '283mm', maxWidth: '283mm', margin: '0', padding: '0' });
+      if (button) button.textContent = t('Exporting PDF…');
+      const filename = `${safeName(section.dataset.reportDate) || 'report'}-${safeName(section.dataset.reportShift) || 'shift'}.pdf`;
+      const blob = await child.html2pdf().set({
+        margin: 7,
+        filename,
+        image: { type: 'png', quality: 1 },
+        html2canvas: { scale: 3.2, useCORS: true, logging: false, windowWidth: 1600, backgroundColor: '#ffffff', ignoreElements: (element) => element.classList?.contains('individual-export') },
+        jsPDF: { unit: 'mm', format: 'a4', orientation: 'landscape' },
+        pagebreak: { mode: ['css', 'legacy'] },
+      }).from(section).outputPdf('blob');
+      const objectUrl = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = objectUrl;
+      link.download = filename;
+      link.style.display = 'none';
+      document.body.append(link);
+      link.click();
+      link.remove();
+      setTimeout(() => URL.revokeObjectURL(objectUrl), 60000);
+    } catch (error) {
+      showNotice(error?.message || 'PDF export failed.', true);
+    } finally {
+      frame.remove();
+      if (button) {
+        button.disabled = false;
+        button.textContent = originalLabel;
+      }
+    }
+  }
+
   function openReview(report) {
     if (!report) return;
     if (report.kind === 'lubrication') {
@@ -292,20 +358,22 @@ document.addEventListener('DOMContentLoaded', async () => {
     }
     state.selected = report;
     const items = (report.items || []).slice();
-    while (items.length < 10) items.push({});
+    while (items.length < 6) items.push({});
     const plantName = (id) => (state.plants || []).find((plant) => plant.plant_id === id)?.name || id || '';
     const activityRows = items.map((item, index) => `<tr>
       <td class="lube-no">${index + 1}</td>
-      <td class="lube-machine"><input value="${escapeHtml(item.equipment_code || item.equipment_id || '')}" readonly><input value="${escapeHtml(item.equipment_name || '')}" readonly><input value="${escapeHtml(plantName(item.plant_id) || '')}" readonly><input value="${escapeHtml(lineNameOf(item, report.plantId) || item.entered_line_number || '')}" readonly></td>
-      <td><input value="${escapeHtml(t(item.maintenance_type || ''))}" readonly>${item.wo_id ? `<small class="lube-order">${escapeHtml(item.work_order_number || t('Pending acceptance'))}</small>` : ''}</td>
-      <td class="daily-work"><input value="${escapeHtml(item.failure_reason || '')}" readonly><input value="${escapeHtml(item.action_taken || '')}" readonly></td>
-      <td><input value="${escapeHtml(formatTime12(reviewValue(item.maintenance_start)))}" readonly></td>
-      <td><input value="${escapeHtml(formatTime12(reviewValue(item.maintenance_end)))}" readonly></td>
-      <td><input value="${item.downtime_h != null ? escapeHtml(asClockHours(item.downtime_h)) : ''}" readonly title="${item.downtime_h != null ? escapeHtml(asHours(item.downtime_h) + ' ' + t('h')) : ''}"></td>
+      <td class="lube-machine-cell"><div class="lube-machine"><input value="${escapeHtml(item.equipment_code || item.equipment_id || '')}" readonly><input value="${escapeHtml(item.equipment_name || '')}" readonly><span>${escapeHtml(plantName(item.plant_id) || report.plantLine || '')}</span><input value="${escapeHtml(lineNameOf(item, report.plantId) || item.entered_line_number || '')}" readonly></div></td>
+      <td>${escapeHtml(t(item.maintenance_type || '—'))}</td>
+      <td>${escapeHtml(item.work_order_number || (item.wo_id ? t('Pending acceptance') : '—'))}</td>
+      <td><div class="daily-work"><input value="${escapeHtml(item.failure_reason || '')}" readonly><input value="${escapeHtml(item.action_taken || '')}" readonly></div></td>
+      <td>${escapeHtml(formatTime12(reviewValue(item.maintenance_start)) || '—')}</td>
+      <td>${escapeHtml(formatTime12(reviewValue(item.maintenance_end)) || '—')}</td>
+      <td>${item.downtime_h != null ? `${escapeHtml(asClockHours(item.downtime_h))} (${escapeHtml(asHours(item.downtime_h))} h)` : '—'}</td>
     </tr>`).join('');
     const parts = reviewParts(report.items.find(item => item.spare_parts)?.spare_parts || '');
-    while (parts.length < 2) parts.push({ description: '', number: '', quantity: '' });
-    const partRows = parts.map((part, index) => `<tr><td class="lube-no">${index + 1}</td><td><input value="${escapeHtml(part.description)}" readonly></td><td><input value="${escapeHtml(part.number)}" readonly></td><td><input value="${escapeHtml(part.quantity)}" readonly></td></tr>`).join('');
+    while (parts.length < 3) parts.push({ description: '', number: '', quantity: '' });
+    const partRows = parts.map((part, index) => `<tr><td class="lube-no">${index + 1}</td><td>${escapeHtml(part.description || '—')}</td><td>${escapeHtml(part.number || '—')}</td><td>${escapeHtml(part.quantity || '—')}</td></tr>`).join('');
+    const totalDowntime = Number(report.downtime) || 0;
     const decisions = report.status === 'Submitted' && isEngineer()
       ? `<button type="button" class="decision approve" id="review-approve">${escapeHtml(t('Approve report'))}</button><button type="button" class="decision return" id="review-reject">${escapeHtml(t('Reject report'))}</button>`
       : '';
@@ -318,15 +386,12 @@ document.addEventListener('DOMContentLoaded', async () => {
     layout?.classList.add('reviewing');
     sheet.innerHTML = `<div class="review-bar no-print"><button type="button" id="review-close">${escapeHtml(t('Back to reports'))}</button><button type="button" class="decision print" id="review-export">${escapeHtml(t('Export PDF'))}</button>${decisions}${remove}</div>
       <form class="lube-paper daily-paper" id="review-paper">
-        <header class="lube-head"><img src="logo-rayan.png?v=4" alt="Rayan"><div><h2>${escapeHtml(t('DAILY MAINTENANCE REPORT'))}</h2><p>${escapeHtml(t(report.status || 'Draft'))}</p><small>${escapeHtml(t('Mechanical Maintenance Department'))}</small></div><dl><div><dt>${escapeHtml(t('Form No.:'))}</dt><dd class="form-no">${escapeHtml(state.formNo || 'DR')}</dd></div><div><dt>${escapeHtml(t('Approved by'))}</dt><dd class="approved-name">${escapeHtml((report.approvedBy || report.shiftEngineer || '').trim() || '—')}</dd></div></dl></header>
-        <div class="lube-meta">
-          <label><span>${escapeHtml(t('Shift'))}</span><input value="${escapeHtml(t(report.shift || ''))}" readonly></label>
-          <label><span>${escapeHtml(t("Technician's name"))}</span><input value="${escapeHtml(report.technician)}" readonly></label>
-          <label><span>${escapeHtml(t('Date'))}</span><input value="${escapeHtml(formatDate(report.date))}" readonly></label>
-        </div>
-        <table class="lube-table"><thead><tr><th>${escapeHtml(t('Seq.'))}</th><th>${escapeHtml(t('Machine'))}</th><th>${escapeHtml(t('Maintenance Type'))}</th><th>${escapeHtml(t('Repair Actions'))}</th><th>${escapeHtml(t('Start Time'))}</th><th>${escapeHtml(t('End Time'))}</th><th>${escapeHtml(t('Downtime (hrs)'))}</th></tr></thead><tbody>${activityRows}</tbody></table>
-        <section class="daily-parts"><h3>${escapeHtml(t('SPARE PARTS USED'))}</h3><table class="lube-table"><thead><tr><th>${escapeHtml(t('No.'))}</th><th>${escapeHtml(t('Part'))}</th><th>${escapeHtml(t('Part No.'))}</th><th>${escapeHtml(t('Qty'))}</th></tr></thead><tbody>${partRows}</tbody></table></section>
-        <label class="daily-notes"><span>${escapeHtml(t('GENERAL NOTES'))}</span><div class="daily-note-box"><textarea readonly>${escapeHtml(report.notes || '')}</textarea><b class="daily-tdt">${escapeHtml(t('TDT'))}: <span title="${escapeHtml(asHours(report.downtime) + ' ' + t('h'))}">${escapeHtml(asClockHours(report.downtime))}</span></b></div></label>
+        <header class="lube-head report-head"><img src="logo-rayan.png?v=4" alt="Rayan"><div class="report-head-title"><h2>${escapeHtml(t('DAILY MAINTENANCE REPORT'))}</h2><p>تقرير الصيانة اليومي</p></div><dl><div><dt>Report No.:</dt><dd>${escapeHtml(report.id)}</dd></div><div><dt>Form No.:</dt><dd>${escapeHtml(state.formNo || 'DR')}</dd></div><div><dt>Date:</dt><dd>${escapeHtml(formatDate(report.date))}</dd></div></dl></header>
+        <div class="report-summary-strip"><div><span>SHIFT / الوردية</span><strong>${escapeHtml(t(report.shift || '—'))}</strong></div><div><span>TOTAL JOBS / إجمالي الأعمال</span><strong>${(report.items || []).length} Activities</strong></div><div><span>TOTAL DOWNTIME (TDT)</span><strong>${asHours(totalDowntime)} (${escapeHtml(asClockHours(totalDowntime))})</strong></div><div><span>STATUS / الحالة</span><strong>${escapeHtml(statusText(report.status))}</strong></div></div>
+        <section class="report-activities"><h3 class="report-section-title">MAINTENANCE ACTIVITIES / الأعمال المنفذة</h3><table class="lube-table"><thead><tr><th>Seq.</th><th>Machine / Equipment</th><th>Type</th><th>Work Order</th><th>Repair Actions / إجراءات الصيانة</th><th>Start</th><th>End</th><th>Downtime</th></tr></thead><tbody>${activityRows}</tbody></table></section>
+        <div class="report-bottom-grid"><section class="report-bottom-card"><h3 class="report-section-title">SPARE PARTS USED / قطع الغيار المستخدمة</h3><table class="lube-table"><thead><tr><th>No.</th><th>Part Description</th><th>Part No.</th><th>Qty</th></tr></thead><tbody>${partRows}</tbody></table></section><section class="report-bottom-card report-notes-card"><h3 class="report-section-title">GENERAL NOTES / الملاحظات العامة</h3><div class="report-note-text">${escapeHtml(report.notes || '')}</div><div class="report-note-total"><b>Total Downtime (TDT): ${asHours(totalDowntime)} hrs</b><b dir="rtl">إجمالي وقت التوقف: ${escapeHtml(asClockHours(totalDowntime))}</b></div></section></div>
+        <div class="report-signatures"><div><span>TECHNICIAN'S NAME / اسم الفني</span><strong>${escapeHtml(report.technician || '—')}</strong></div><div><span>APPROVED BY / المهندس المعتمد</span><strong>${escapeHtml((report.approvedBy || report.shiftEngineer || '').trim() || '—')}</strong></div></div>
+        <footer class="report-footer"><span>RAYAN CMMS — Mechanical Maintenance Department | Form No.: ${escapeHtml(state.formNo || 'DR')}</span><span>${escapeHtml(report.id)}</span></footer>
         ${(report.photos || []).length ? `<section class="daily-photos no-print"><div class="lube-list-head"><h3>${escapeHtml(t('Photos'))}</h3></div><p class="photo-hint">${escapeHtml(t('Each photo prints on a full A4 landscape page.'))}</p><div class="photo-strip" id="review-photo-strip"></div></section>` : ''}
         ${report.returnReason ? `<p class="daily-return no-print">${escapeHtml(t('Rejection reason'))}: ${escapeHtml(report.returnReason)}</p>` : ''}
       </form>
@@ -337,22 +402,8 @@ document.addEventListener('DOMContentLoaded', async () => {
         <p id="reject-error" class="form-error"></p>
         <div class="review-reason-actions"><button type="submit" class="decision return" id="reject-send">${escapeHtml(t('Return to technician'))}</button></div>
       </form>`;
-    const reviewHeaderDl = document.querySelector('#review-paper .lube-head dl');
-    if (reviewHeaderDl) {
-      const headerBox = document.createElement('div');
-      headerBox.className = 'daily-document-box';
-      headerBox.innerHTML = `<div class="daily-document-row"><span>${escapeHtml(t('Form No.:'))}</span><strong>${escapeHtml(state.formNo || 'DR')}</strong></div><div class="daily-document-row"><span>${escapeHtml(t('Approved by'))}</span><strong>${escapeHtml(String(report.approvedBy || '').trim() || '—')}</strong></div>`;
-      reviewHeaderDl.replaceWith(headerBox);
-    }
     document.getElementById('review-close')?.addEventListener('click', closeReview);
-    document.getElementById('review-export')?.addEventListener('click', () => {
-      const previousTitle = document.title;
-      const filename = String(report.id || 'daily-report').replace(/[^a-zA-Z0-9._-]+/g, '-');
-      const restoreTitle = () => { document.title = previousTitle; };
-      document.title = `RAYAN-CMMS-Daily-Report-${filename}`;
-      window.addEventListener('afterprint', restoreTitle, { once: true });
-      window.print();
-    });
+    document.getElementById('review-export')?.addEventListener('click', () => exportDailyReportPdf(report));
     document.getElementById('review-approve')?.addEventListener('click', approveSelected);
     attachReviewPhotos(report);
     document.getElementById('review-delete')?.addEventListener('click', deleteSelected);
