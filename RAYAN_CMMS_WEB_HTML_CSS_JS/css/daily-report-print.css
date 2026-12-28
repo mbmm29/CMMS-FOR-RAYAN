@@ -442,34 +442,53 @@
 .report-bottom-card .lube-table th:nth-child(3) { width:26% }
 .report-bottom-card .lube-table th:nth-child(4) { width:15% }
 .report-notes-card {
-  padding:0;
-  border:1px solid #c7d3e1;
-  background:#f7f9fb
+  padding:0
 }
 .report-notes-card .report-section-title {
-  margin:0;
-  padding:1.5mm 2mm;
-  border-bottom:1px solid #c7d3e1
+  margin:0 0 1.5mm;
+  padding-left:2mm;
+  border-bottom:0
+}
+.report-note-table {
+  flex:1;
+  width:100%;
+  height:100%;
+  border-collapse:collapse;
+  table-layout:fixed
+}
+.report-bottom-card .report-note-table .report-note-text {
+  height:20mm;
+  min-height:20mm
+}
+.report-bottom-card .report-note-table .report-note-total {
+  height:8mm
 }
 .report-note-text {
-  flex:1;
+  display:table-cell;
   min-height:20mm;
   padding:2mm 3mm;
   color:#26364a;
   font-size:8pt;
+  background:#fff;
   white-space:pre-wrap;
-  overflow-wrap:anywhere
+  overflow-wrap:anywhere;
+  vertical-align:top
 }
 .report-note-total {
+  min-height:8mm;
+  padding:0;
+  color:#193149;
+  background:#f7f9fb;
+  font-size:8pt;
+  border-top:1px solid #c7d3e1!important
+}
+.report-note-total>div {
   display:flex;
   min-height:8mm;
   align-items:center;
   justify-content:space-between;
   gap:3mm;
-  padding:1.3mm 2.5mm;
-  border-top:1px solid #c7d3e1;
-  color:#193149;
-  font-size:8pt
+  padding:1.3mm 2.5mm
 }
 .report-signatures {
   display:grid;
@@ -621,10 +640,18 @@
     padding:2mm 3mm;
     font-size:8pt
   }
+  .report-bottom-card .report-note-table .report-note-text {
+    height:20mm;
+    min-height:20mm
+  }
   .report-note-total {
     min-height:8mm;
-    padding:1.3mm 2.5mm;
+    padding:0;
     font-size:8pt
+  }
+  .report-note-total>div {
+    min-height:8mm;
+    padding:1.3mm 2.5mm
   }
   .report-signatures>div {
     min-height:14mm;
